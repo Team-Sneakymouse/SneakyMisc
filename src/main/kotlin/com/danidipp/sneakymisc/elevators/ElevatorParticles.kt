@@ -34,7 +34,7 @@ internal class ElevatorParticles(
             // Small variations and one-tick emission avoid synchronized sheets around the walls.
             val count = (emission * Random.nextDouble(.75, 1.25)).roundToInt().coerceAtLeast(1)
             elapsedTicks++
-            if (cab.players().isEmpty()) return@Runnable
+            if (cab.players().none { com.sneakyutils.util.PlayerUtil.canTarget(it) }) return@Runnable
             repeat(count) {
                 val alongWall = Random.nextDouble(-2.2, 2.2)
                 val wall = Random.nextDouble(1.8, 2.2)

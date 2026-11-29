@@ -42,7 +42,7 @@ class BukkitPhonebookDirectory : PhonebookDirectory, PhonebookActiveCharacters {
         }
 
     override fun isOnline(accountId: UUID): Boolean =
-        Bukkit.getPlayer(accountId)?.isOnline == true
+        Bukkit.getPlayer(accountId)?.let { it.isOnline && com.sneakyutils.util.PlayerUtil.canTarget(it, true) } == true   // vanished staff read as offline
 }
 
 class BukkitPhonebookDebugTargetResolver : PhonebookDebugTargetResolver {
