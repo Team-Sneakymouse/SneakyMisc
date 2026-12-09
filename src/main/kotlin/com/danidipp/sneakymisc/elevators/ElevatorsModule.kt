@@ -15,6 +15,10 @@ import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
 import org.bukkit.event.Listener
 import org.bukkit.event.block.Action
+import org.bukkit.event.entity.EntityDamageByEntityEvent
+import org.bukkit.event.entity.EntityDamageEvent
+import org.bukkit.event.hanging.HangingBreakByEntityEvent
+import org.bukkit.event.hanging.HangingBreakEvent
 import org.bukkit.event.player.PlayerInteractEntityEvent
 import org.bukkit.event.player.PlayerInteractEvent
 import org.bukkit.event.server.PluginDisableEvent
@@ -582,6 +586,34 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
         val control = link(frame, floor)
         event.isCancelled = true
         event.player.sendMessage("Linked $control to ${floor.id}")
+    }
+
+    /**
+     * Linked frames (keypads, transit keypads and call controls) can't be punched, shot or blown off the wall, nor
+     * their panel knocked out. Elevator admins may still punch them off.
+     */
+    @EventHandler(ignoreCancelled = true)
+    fun onFrameDamage(event: EntityDamageEvent) {
+        if (!isLinkedFrame(event.entity)) return
+        if (mayRemoveFrame((event as? EntityDamageByEntityEvent)?.damager)) return
+        event.isCancelled = true
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    fun onFrameBreak(event: HangingBreakEvent) {
+        if (!isLinkedFrame(event.entity)) return
+        if (mayRemoveFrame((event as? HangingBreakByEntityEvent)?.remover)) return
+        event.isCancelled = true
+    }
+
+    internal fun isLinkedFrame(entity: Entity): Boolean {
+        val data = (entity as? ItemFrame ?: return false).persistentDataContainer
+        return data.has(CONTROL_FLOOR, PersistentDataType.STRING) || data.has(TRANSIT_KEYPAD, PersistentDataType.STRING)
+    }
+
+    private fun mayRemoveFrame(by: Entity?): Boolean {
+        val player = by as? Player ?: return false
+        return player.hasPermission("sneakymisc.elevator") || player.hasPermission("sneakymisc.elevatorfloor")
     }
 
     @EventHandler
