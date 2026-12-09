@@ -942,6 +942,42 @@ class ElevatorsModuleTest {
         } finally { f.doors.close(); f.directory.deleteRecursively() }
     }
 
+    @Test fun `players cannot punch, shoot or break linked frames off the wall but elevator admins can`() {
+        val f = Fixture()
+        try {
+            val module = ElevatorsModule(f.logger, f.plugin)
+            fun frame(floor: String? = null, transit: String? = null): ItemFrame {
+                val frame = mock(ItemFrame::class.java)
+                val pdc = mock(PersistentDataContainer::class.java)
+                `when`(frame.persistentDataContainer).thenReturn(pdc)
+                `when`(pdc.has(ElevatorsModule.CONTROL_FLOOR, PersistentDataType.STRING)).thenReturn(floor != null)
+                `when`(pdc.has(ElevatorsModule.TRANSIT_KEYPAD, PersistentDataType.STRING)).thenReturn(transit != null)
+                return frame
+            }
+            val player = mock(Player::class.java)
+            val admin = mock(Player::class.java).also { `when`(it.hasPermission("sneakymisc.elevatorfloor")).thenReturn(true) }
+            fun punched(frame: ItemFrame, by: org.bukkit.entity.Entity) = mock(org.bukkit.event.entity.EntityDamageByEntityEvent::class.java).also {
+                `when`(it.entity).thenReturn(frame); `when`(it.damager).thenReturn(by); module.onFrameDamage(it)
+            }
+            fun broken(frame: ItemFrame, by: org.bukkit.entity.Entity) = mock(org.bukkit.event.hanging.HangingBreakByEntityEvent::class.java).also {
+                `when`(it.entity).thenReturn(frame); `when`(it.remover).thenReturn(by); module.onFrameBreak(it)
+            }
+            for (linked in listOf(frame(floor = "tower-1"), frame(transit = "metro"))) {
+                verify(punched(linked, player)).isCancelled = true
+                verify(broken(linked, player)).isCancelled = true
+                verify(punched(linked, mock(org.bukkit.entity.Arrow::class.java))).isCancelled = true
+                val exploded = mock(org.bukkit.event.hanging.HangingBreakEvent::class.java).also { `when`(it.entity).thenReturn(linked) }
+                module.onFrameBreak(exploded)
+                verify(exploded).isCancelled = true
+                verify(punched(linked, admin), never()).isCancelled = anyBoolean()
+                verify(broken(linked, admin), never()).isCancelled = anyBoolean()
+            }
+            val plain = frame()
+            verify(punched(plain, player), never()).isCancelled = anyBoolean()
+            verify(broken(plain, player), never()).isCancelled = anyBoolean()
+        } finally { f.doors.close(); f.directory.deleteRecursively() }
+    }
+
     @Test fun `outside frames including other floors and worlds become call controls for the named floor`() {
         val f = Fixture()
         try {
