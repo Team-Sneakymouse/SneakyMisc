@@ -58,6 +58,7 @@ class AssignTargetsCommand {
         val onlinePlayers = Bukkit.getOnlinePlayers().toList()
         val eligiblePlayers = onlinePlayers.filter {
             it.world == player.world &&
+                com.sneakyutils.util.PlayerUtil.canTarget(it) &&
                 it.gameMode == GameMode.SURVIVAL &&
                 isInRegion(regionManager, it, selectedRegion.id)
         }
