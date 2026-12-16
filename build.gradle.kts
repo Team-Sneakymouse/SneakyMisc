@@ -86,6 +86,9 @@ dependencies {
 	testImplementation("org.mockito:mockito-core:5.23.0")
 	testImplementation("io.papermc.paper:paper-api:26.2.build.117-stable")
 	testImplementation("me.clip:placeholderapi:2.11.6")
+	testImplementation("io.github.team-sneakymouse:sneakyvariables:2026.11.17-8fcaabc393e3") {
+		isTransitive = false
+	}
 	testImplementation("io.github.team-sneakymouse:sneakypocketbase-api:2026.10.09-70effb404392")
 	testImplementation("io.github.team-sneakymouse:sneakydb-api:2026.11.17-452c61d0f480")
 	testImplementation("com.velocitypowered:velocity-api:3.4.0-SNAPSHOT")

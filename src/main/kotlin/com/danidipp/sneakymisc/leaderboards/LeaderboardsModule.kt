@@ -4,33 +4,49 @@ import com.danidipp.sneakymisc.SneakyMisc
 import com.danidipp.sneakymisc.SneakyMiscCommand
 import com.danidipp.sneakymisc.SneakyModule
 import com.danidipp.sneakymisc.leaderboards.commands.LeaderboardDebugCommand
-import com.sneakyvariables.api.Kind
 import com.sneakyvariables.api.Scope
 import com.sneakyvariables.api.SneakyVariables
+import com.sneakyutils.util.ServerUtil
 import net.sneakycharactermanager.paper.handlers.character.Character
 import org.bukkit.Bukkit
 import org.bukkit.entity.Player
+import org.bukkit.event.EventHandler
 import org.bukkit.event.Listener
+import org.bukkit.event.server.ServerLoadEvent
 import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 import com.danidipp.sneakypocketbase.AsyncPocketbaseEvent
 import com.danidipp.sneakypocketbase.PocketbaseProvider
 
 class LeaderboardsModule(val plugin: SneakyMisc): SneakyModule() {
     companion object { val deps = listOf("SneakyPocketbase", "SneakyVariables") }
-    val leaderboards = mutableMapOf<String, Leaderboard>()
+    // Also read from the async Pocketbase event
+    val leaderboards = ConcurrentHashMap<String, Leaderboard>()
     val HALF_MINUTE = 20L * 30L
     
     private val db = LeaderboardDB(plugin.logger)
+    private val pending = PendingLeaderboards(
+        LeaderboardConfig.load(File(plugin.dataFolder, "leaderboards.yml"), plugin.logger)
+    ) { SneakyVariables.api().definition(it) }
+
+    // MagicSpells defines its variables after startup, and says so with MagicSpellsLoadedEvent
+    private val awaitsMagicSpells = Bukkit.getPluginManager().isPluginEnabled("MagicSpells")
 
     override val commands: List<SneakyMiscCommand> = listOf(
         SneakyMiscCommand(LeaderboardDebugCommand(plugin, this).build().build(), "Debug command for leaderboard cache")
     )
-    override val listeners: List<Listener> = listOf(object: Listener {
-        @org.bukkit.event.EventHandler
+    override val listeners: List<Listener> = listOfNotNull(object: Listener {
+        @EventHandler
+        fun onServerLoad(event: ServerLoadEvent) {
+            startReadyLeaderboards()
+            if (!awaitsMagicSpells) warnAboutMissingVariables()
+        }
+
+        @EventHandler
         fun onPocketbaseEvent(event: AsyncPocketbaseEvent) {
             val record = db.parseEvent(event) ?: return
             val leaderboard = leaderboards[record.leaderboard] ?: run {
@@ -47,7 +63,10 @@ class LeaderboardsModule(val plugin: SneakyMisc): SneakyModule() {
                 leaderboard.updateDisplays()
             })
         }
-    })
+    }, if (awaitsMagicSpells) MagicSpellsLoadedListener {
+        startReadyLeaderboards()
+        warnAboutMissingVariables()
+    } else null)
 
     init {
         val pb = PocketbaseProvider.getApi()
@@ -56,15 +75,16 @@ class LeaderboardsModule(val plugin: SneakyMisc): SneakyModule() {
             pb.subscribe(db.LEADERBOARDS_COLLECTION)
         }
 
-        loadConfig()
-        for (leaderboard in leaderboards.values) {
-            plugin.logger.info("Loading initial data for leaderboard '${leaderboard.name}'")
-            leaderboard.loadInitialData {
-                plugin.logger.info("Updating displays for leaderboard '${leaderboard.name}' after initial data load")
-                leaderboard.updateDisplays()
-            }
-        }
+        startReadyLeaderboards()
 
+        if (isDevServer(ServerUtil.getServerId())) {
+            plugin.logger.info("Development server: leaderboards are shown, but scores are not sent")
+        } else {
+            startSendingScores()
+        }
+    }
+
+    private fun startSendingScores() {
         Bukkit.getScheduler().runTaskTimer(plugin, Runnable {
             if (leaderboards.isEmpty()) return@Runnable
             
@@ -108,43 +128,27 @@ class LeaderboardsModule(val plugin: SneakyMisc): SneakyModule() {
         }, HALF_MINUTE, HALF_MINUTE)
     }
 
-    private fun loadConfig() {
-        val configFile = File(plugin.dataFolder, "leaderboards.yml")
-        val leaderboardConfigs = LeaderboardConfig.load(configFile, plugin.logger)
-        val vars = SneakyVariables.api()
-
-        for (lbConfig in leaderboardConfigs) {
-            val valueDef = vars.definition(lbConfig.valueVariable)
-            if (valueDef == null || !valueDef.kind().isNumber) {
-                plugin.logger.warning("Leaderboard '${lbConfig.name}': Variable '${lbConfig.valueVariable}' not found (or not a number)")
-                continue
-            }
-
-            val displayVariables = mutableListOf<String>()
-            var hasError = false
-            for (displayVarName in lbConfig.displayVariables) {
-                val displayDef = vars.definition(displayVarName)
-                if (displayDef == null || displayDef.kind() != Kind.STRING || displayDef.scope() != Scope.GLOBAL) {
-                    plugin.logger.warning("Leaderboard '${lbConfig.name}': Display variable '$displayVarName' not found (need global string)")
-                    hasError = true
-                    break
-                }
-                displayVariables.add(displayVarName)
-            }
-
-            if (hasError) continue
-
-            leaderboards[lbConfig.name] = Leaderboard(
+    /** Starts every leaderboard whose variables exist by now. Called again whenever more may have been defined. */
+    private fun startReadyLeaderboards() {
+        for (config in pending.takeReady()) {
+            val leaderboard = Leaderboard(
                 plugin = plugin,
                 db = db,
-                name = lbConfig.name,
-                type = lbConfig.type,
-                valueVariable = lbConfig.valueVariable,
-                displayVariables = displayVariables
+                name = config.name,
+                type = config.type,
+                valueVariable = config.valueVariable,
+                displayVariables = config.displayVariables
             )
-            plugin.logger.info("Leaderboard '${lbConfig.name}' initialized with ${displayVariables.size} display variables")
+            leaderboards[config.name] = leaderboard
+            plugin.logger.info("Leaderboard '${config.name}' initialized with ${config.displayVariables.size} display variables, loading initial data")
+            leaderboard.loadInitialData {
+                plugin.logger.info("Updating displays for leaderboard '${config.name}' after initial data load")
+                leaderboard.updateDisplays()
+            }
         }
     }
+
+    private fun warnAboutMissingVariables() = pending.problems().forEach(plugin.logger::warning)
 
     private fun number(player: Player, name: String): Double {
         val vars = SneakyVariables.api()
@@ -157,3 +161,9 @@ class LeaderboardsModule(val plugin: SneakyMisc): SneakyModule() {
         return owner.getNumber(name)
     }
 }
+
+/**
+ * Scores are stored per account and day, and a score of 0 deletes the record. A development server that shares
+ * the database would overwrite or delete the scores players earned on the live server.
+ */
+internal fun isDevServer(serverId: String?): Boolean = serverId != null && serverId.split('-').any { it == "dev" }
