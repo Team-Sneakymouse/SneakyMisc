@@ -17,7 +17,7 @@ class ElevatorFloorInputTest {
     @Test fun `zero one selects ground and zero zero asks for the nonexistent floor 0`() {
         val input = ElevatorFloorInput()
         input.digit(0)
-        assertEquals("G", input.digit(1))
+        assertEquals("1", input.digit(1)) // Elevator.findFloor turns this into G.
         input.reset()
         input.digit(0)
         assertEquals("0", input.digit(0))

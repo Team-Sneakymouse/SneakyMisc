@@ -70,7 +70,7 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
         if (plugin.server.pluginManager.isPluginEnabled("SneakyBackingTracks")) ElevatorBackingTracksMusic.start(plugin, cab, failed) else null
     }
     private var stopped = false
-    /** Set when elevators.yml could not be read. Saving is blocked so the file is not overwritten. */
+    /** Set when elevators.yml could not be read in full. Saving is blocked so the file is not overwritten. */
     private var configError: String? = null
     /** True from the start of [reload] until its result is applied on the server thread. */
     private var reloading = false
@@ -155,7 +155,7 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
 
     init {
         // Plugin enable runs before the server ticks, so this one synchronous read blocks no gameplay.
-        applyConfig(runCatching { readConfigText() })
+        applyConfig(runCatching { readConfigText() }, skipInvalid = true)
             ?.let { logger.severe("Elevators are disabled until elevators.yml is fixed and /elevator reload is run") }
         if (File(plugin.dataFolder, "elevator.yml").exists()) {
             logger.info("Legacy elevator.yml is ignored. Set up elevators using /elevator create and /elevatorfloor create.")
@@ -169,10 +169,14 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
      * Parses [text] (from [readConfigText]) and replaces the running setup. Must run on the server thread because
      * parsing resolves worlds. If the file is unreadable or invalid, the running setup is kept (empty at startup),
      * saving is blocked, and the error is returned.
+     *
+     * With [skipInvalid] (startup, when there is no running setup to keep) an invalid floor, elevator or transit cab is
+     * logged and left out instead, and the rest runs. Saving is still blocked, so the skipped entries stay in the file.
      */
-    private fun applyConfig(text: Result<String?>, beforeApply: () -> Unit = {}): String? {
+    private fun applyConfig(text: Result<String?>, skipInvalid: Boolean = false, beforeApply: () -> Unit = {}): String? {
+        val skipped = mutableListOf<String>()
         val (loadedElevators, loadedCabs) = try {
-            parseConfig(text.getOrThrow())
+            parseConfig(text.getOrThrow(), if (skipInvalid) skipped else null)
         } catch (failure: Exception) {
             val message = failure.message ?: failure.javaClass.simpleName
             configError = message
@@ -180,20 +184,28 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
             return message
         }
         beforeApply()
-        configError = null
+        configError = skipped.takeIf { it.isNotEmpty() }?.joinToString("; ")
         elevators.clear(); elevators.putAll(loadedElevators)
         transitCabs.clear(); transitCabs.putAll(loadedCabs)
         getElevators().flatMap { it.getFloors() }.forEach { it.initialize() }
         transitCabs.values.forEach { it.initialize() }
         logger.info("Loaded ${elevators.size} elevators and ${transitCabs.size} transit cabs")
+        if (skipped.isNotEmpty()) {
+            skipped.forEach { logger.severe("elevators.yml: $it") }
+            logger.severe("The other elevators work, but elevators can't be changed in game until elevators.yml is fixed and /elevator reload is run")
+        }
         return null
     }
 
     /**
      * Validates the whole file before anything is applied. Optional sections and lists may be absent, but a value
      * of the wrong type is an error rather than being read as empty.
+     *
+     * The first invalid entry throws, unless there is a [skipped] list: then that floor, elevator or transit cab is left
+     * out and its error added to the list. An elevator whose restrictions are unclear is left out as a whole, so a
+     * restricted floor never opens up by mistake. A file that can't be read at all still throws.
      */
-    private fun parseConfig(text: String?): Pair<Map<String, Elevator>, Map<String, ElevatorTransitCab>> {
+    private fun parseConfig(text: String?, skipped: MutableList<String>? = null): Pair<Map<String, Elevator>, Map<String, ElevatorTransitCab>> {
         val loadedElevators = linkedMapOf<String, Elevator>()
         val loadedCabs = linkedMapOf<String, ElevatorTransitCab>()
         if (text == null) return loadedElevators to loadedCabs
@@ -205,32 +217,57 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
         }
         require(config.isInt("version") && config.getInt("version") == 2) { "Unsupported elevators.yml version" }
         val occupied = mutableListOf<ElevatorCab>()
-        for (name in optionalSection(config, "elevators")?.getKeys(false).orEmpty()) {
-            requireName(name)
-            val section = requiredSection(config, "elevators.$name")
-            val elevator = Elevator(name, requireStyle(requiredString(section, "style")))
-            loadedElevators[name] = elevator
-            for (label in optionalSection(section, "floors")?.getKeys(false).orEmpty()) {
-                require(ElevatorFloorLabels.isCanonical(label)) { "Invalid floor $name-$label. ${ElevatorFloorLabels.RULE}" }
-                val cab = ElevatorCab.at(requireNotNull(section.getLocation("floors.$label")) { "Floor $name-$label has no valid location" })
-                requireAvailable(cab, occupied)
-                occupied.add(cab)
-                elevator.addFloor(ElevatorFloor("$name-$label", cab, elevator))
-            }
-            for (label in optionalLabelList(section, "restricted-floors")) {
-                require(ElevatorFloorLabels.isCanonical(label)) { "Invalid restricted floor $name-$label. ${ElevatorFloorLabels.RULE}" }
-                // A restriction must never be dropped silently, so it has to name a floor in this file.
-                require(elevator.getFloor("$name-$label") != null) { "Restricted floor $name-$label does not exist" }
-                elevator.setRestricted("$name-$label", true)
-            }
+        /** Null when [read] failed and its entry is skipped. */
+        fun <T : Any> entry(what: String, read: () -> T): T? = try {
+            read()
+        } catch (failure: RuntimeException) {
+            if (skipped == null) throw failure
+            skipped.add("$what skipped: ${failure.message ?: failure.javaClass.simpleName}")
+            null
         }
-        for (name in optionalSection(config, "transit-cabs")?.getKeys(false).orEmpty()) {
-            requireName(name)
-            val section = requiredSection(config, "transit-cabs.$name")
-            val cab = ElevatorCab.at(requireNotNull(section.getLocation("location")) { "Transit cab $name has no valid location" })
-            requireAvailable(cab, occupied)
-            occupied.add(cab)
-            loadedCabs[name] = ElevatorTransitCab(name, requireStyle(requiredString(section, "style")), cab)
+        fun keys(path: String) = entry(path) { optionalSection(config, path)?.getKeys(false).orEmpty() }.orEmpty()
+        for (name in keys("elevators")) {
+            val cabs = mutableListOf<ElevatorCab>()
+            val elevator = entry("Elevator $name") {
+                requireName(name)
+                val section = requiredSection(config, "elevators.$name")
+                val elevator = Elevator(name, requireStyle(requiredString(section, "style")))
+                val skippedFloors = mutableSetOf<String>()
+                for (label in optionalSection(section, "floors")?.getKeys(false).orEmpty()) {
+                    val cab = entry("Floor $name-$label") {
+                        require(ElevatorFloorLabels.isStored(label)) { "Invalid floor $name-$label. ${ElevatorFloorLabels.RULE}" }
+                        ElevatorCab.at(requireNotNull(section.getLocation("floors.$label")) { "Floor $name-$label has no valid location" })
+                            .also { requireAvailable(it, occupied + cabs) }
+                    }
+                    if (cab == null) {
+                        skippedFloors.add(label)
+                        continue
+                    }
+                    cabs.add(cab)
+                    elevator.addFloor(ElevatorFloor("$name-$label", cab, elevator))
+                }
+                for (label in optionalLabelList(section, "restricted-floors")) {
+                    if (label in skippedFloors) continue
+                    require(ElevatorFloorLabels.isStored(label)) { "Invalid restricted floor $name-$label. ${ElevatorFloorLabels.RULE}" }
+                    // A restriction must never be dropped silently, so it has to name a floor in this file.
+                    require(elevator.getFloor("$name-$label") != null) { "Restricted floor $name-$label does not exist" }
+                    elevator.setRestricted("$name-$label", true)
+                }
+                elevator
+            } ?: continue
+            loadedElevators[name] = elevator
+            occupied.addAll(cabs)
+        }
+        for (name in keys("transit-cabs")) {
+            entry("Transit cab $name") {
+                requireName(name)
+                val section = requiredSection(config, "transit-cabs.$name")
+                val cab = ElevatorCab.at(requireNotNull(section.getLocation("location")) { "Transit cab $name has no valid location" })
+                requireAvailable(cab, occupied)
+                val transitCab = ElevatorTransitCab(name, requireStyle(requiredString(section, "style")), cab)
+                occupied.add(cab)
+                loadedCabs[name] = transitCab
+            }
         }
         return loadedElevators to loadedCabs
     }
@@ -379,10 +416,9 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
 
     fun getElevators(): Collection<Elevator> = elevators.values
     fun getElevator(name: String): Elevator? = elevators[name]
-    /** Accepts label aliases, e.g. `tower-1` finds `tower-G`. */
-    fun getFloor(id: String): ElevatorFloor? = ElevatorFloorLabels.canonicalId(id).let { canonical ->
-        elevators.values.firstNotNullOfOrNull { it.getFloor(canonical) }
-    }
+    /** Accepts label aliases, e.g. `tower-1` finds `tower-G` unless the tower has an old floor 1 of its own. */
+    fun getFloor(id: String): ElevatorFloor? =
+        if ('-' in id) elevators[id.substringBeforeLast('-')]?.findFloor(id.substringAfterLast('-')) else null
     fun getTransitCabs(): Collection<ElevatorTransitCab> = transitCabs.values
 
     fun createElevator(name: String, style: String) {
@@ -476,7 +512,7 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
 
     internal fun select(player: Player, floor: ElevatorFloor, label: String): String? {
         if (stopped) return "Elevators are currently stopped."
-        val destination = floor.elevator.getFloor("${floor.elevator.name}-$label") ?: return "That floor does not exist."
+        val destination = floor.elevator.findFloor(label) ?: return "That floor does not exist."
         // Only the selector needs access; everyone in the cab rides along when it departs.
         if (floor.elevator.isRestricted(destination.id) && !player.hasPermission(floorPermission(destination))) {
             return "You do not have access to that floor."

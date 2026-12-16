@@ -27,6 +27,7 @@ class ElevatorsModuleTest {
         val plugin = mock(Plugin::class.java)
         val world = mock(World::class.java)
         val scheduler = mock(BukkitScheduler::class.java)
+        val pluginManager = mock(org.bukkit.plugin.PluginManager::class.java)
         val particleTicks = mutableListOf<Runnable>()
         val particleTasks = mutableListOf<BukkitTask>()
         val callbacks = mutableListOf<Runnable>()
@@ -38,7 +39,7 @@ class ElevatorsModuleTest {
             // No other plugin is enabled, so elevator music is the resource pack sound unless a test replaces rideMusic.
             val server = mock(Server::class.java)
             `when`(plugin.server).thenReturn(server)
-            `when`(server.pluginManager).thenReturn(mock(org.bukkit.plugin.PluginManager::class.java))
+            `when`(server.pluginManager).thenReturn(pluginManager)
             `when`(world.name).thenReturn("world")
             `when`(world.key()).thenReturn(net.kyori.adventure.key.Key.key("minecraft:overworld"))
             `when`(world.minHeight).thenReturn(-64)
@@ -84,6 +85,7 @@ class ElevatorsModuleTest {
             val player = mock(Player::class.java)
             var current = position
             `when`(player.uniqueId).thenReturn(UUID.randomUUID())
+            `when`(player.gameMode).thenReturn(GameMode.ADVENTURE)
             `when`(player.location).thenAnswer { current.clone() }
             `when`(player.teleport(any(Location::class.java))).thenAnswer { current = it.getArgument(0); true }
             accounts.add(player)
@@ -220,7 +222,7 @@ class ElevatorsModuleTest {
         } finally { f.doors.close(); f.directory.deleteRecursively() }
     }
 
-    @Test fun `invalid config labels disable only elevators and block saving until a reload succeeds`() {
+    @Test fun `an invalid floor is skipped and blocks saving until a reload succeeds`() {
         val f = Fixture()
         try {
             mockStatic(Bukkit::class.java).use { bukkit ->
@@ -233,10 +235,10 @@ class ElevatorsModuleTest {
                     }
                     val file = f.directory.resolve("elevators.yml")
                     val good = file.readText()
-                    for (label in listOf("0", "1", "B", "B0", "1B")) {
+                    for (label in listOf("01", "B0", "1B", "100")) {
                         file.writeText(good.replace("G:", "'$label':"))
                         val module = ElevatorsModule(f.logger, f.plugin) // Must not throw.
-                        assertTrue(module.getElevators().isEmpty(), label)
+                        assertTrue(module.getElevators().single().getFloors().isEmpty(), label)
                         assertFailsWith<IllegalArgumentException> { module.createElevator("other", "stone") }
                         assertEquals(good.replace("G:", "'$label':"), file.readText(), "Config was overwritten for $label")
                         file.writeText(good)
@@ -244,6 +246,110 @@ class ElevatorsModuleTest {
                         assertEquals("tower-G", module.getFloor("tower-G")?.id)
                         module.createElevator("other", "stone")
                         module.deleteElevator(module.getElevator("other")!!)
+                    }
+                }
+            }
+        } finally { f.doors.close(); f.directory.deleteRecursively() }
+    }
+
+    @Test fun `floors saved before the canonical labels keep their names, frames and keypad keys`() {
+        val f = Fixture()
+        try {
+            mockStatic(Bukkit::class.java).use { bukkit ->
+                bukkit.`when`<World> { Bukkit.getWorld(NamespacedKey.minecraft("overworld")) }.thenReturn(f.world)
+                f.floorConstruction().use {
+                    // The dev server's bank: ground, first floor and one basement, as the old labels allowed.
+                    f.directory.resolve("elevators.yml").writeText(oldBank())
+                    val module = ElevatorsModule(f.logger, f.plugin)
+                    val bank = module.getElevator("bank")!!
+                    assertEquals(listOf("bank-G", "bank-1", "bank-B"), bank.getFloors().map { it.id })
+                    assertTrue(bank.isRestricted("bank-1"))
+                    // Linked frames store the old IDs; the keypad gives G, 01 and B1.
+                    for (id in listOf("bank-G", "bank-1", "bank-B")) assertEquals(id, module.getFloor(id)?.id)
+                    for ((key, id) in listOf("G" to "bank-G", "1" to "bank-1", "B1" to "bank-B")) assertEquals(id, bank.findFloor(key)?.id)
+                    assertNull(bank.findFloor("B2"))
+                    // Changes are allowed and keep the old names in the file.
+                    module.createFloor("bank-2", Location(f.world, 60.5, 60.0, .5))
+                    val saved = YamlConfiguration.loadConfiguration(f.directory.resolve("elevators.yml"))
+                    assertEquals(setOf("G", "1", "B", "2"), saved.getConfigurationSection("elevators.bank.floors")!!.getKeys(false))
+                    assertEquals(listOf("1"), saved.getStringList("elevators.bank.restricted-floors"))
+                    // No second basement 1 next to the old plain B.
+                    assertFailsWith<IllegalArgumentException> { module.createFloor("bank-B1", Location(f.world, 80.5, 60.0, .5)) }
+                }
+            }
+        } finally { f.doors.close(); f.directory.deleteRecursively() }
+    }
+
+    private fun oldBank(vararg edits: Pair<String, String>): String {
+        fun location(x: Double) = """
+            |        ==: org.bukkit.Location
+            |        world_key: minecraft:overworld
+            |        x: $x
+            |        y: 60.0
+            |        z: 0.5
+            |        pitch: 0.0
+            |        yaw: 90.0""".trimMargin()
+        return edits.fold("""
+            |version: 2
+            |elevators:
+            |  bank:
+            |    style: bank
+            |    floors:
+            |      G:
+            |${location(.5)}
+            |      '1':
+            |${location(10.5)}
+            |      B:
+            |${location(20.5)}
+            |    restricted-floors: ['1']
+            |  rawb:
+            |    style: rawb
+            |    floors:
+            |      G:
+            |${location(30.5)}
+            |transit-cabs:
+            |  bank1:
+            |    style: bank
+            |    location:
+            |${location(40.5)}
+            |  rawb1:
+            |    style: rawb
+            |    location:
+            |${location(50.5)}
+            |""".trimMargin()) { text, (from, to) ->
+            assertTrue(from in text, from)
+            text.replaceFirst(from, to)
+        }
+    }
+
+    @Test fun `one bad entry at startup never turns off the other elevators`() {
+        val f = Fixture()
+        try {
+            mockStatic(Bukkit::class.java).use { bukkit ->
+                bukkit.`when`<World> { Bukkit.getWorld(NamespacedKey.minecraft("overworld")) }.thenReturn(f.world)
+                f.floorConstruction().use {
+                    data class Case(val text: String, val floors: List<String>, val cabs: List<String>)
+                    val allCabs = listOf("bank1", "rawb1")
+                    val cases = listOf(
+                        // A bad floor goes alone.
+                        Case(oldBank("      B:" to "      B0:"), listOf("bank-G", "bank-1", "rawb-G"), allCabs),
+                        Case(oldBank("x: 10.5" to "x: 0.5"), listOf("bank-G", "bank-B", "rawb-G"), allCabs),
+                        // A broken elevator, or one whose restrictions are unclear, goes as a whole.
+                        Case(oldBank("    style: bank\n" to "    style: [bank]\n"), listOf("rawb-G"), allCabs),
+                        Case(oldBank("['1']" to "'1'"), listOf("rawb-G"), allCabs),
+                        Case(oldBank("['1']" to "['7']"), listOf("rawb-G"), allCabs),
+                        // A bad transit cab goes alone.
+                        Case(oldBank("  bank1:" to "  bank-1:"), listOf("bank-G", "bank-1", "bank-B", "rawb-G"), listOf("rawb1")),
+                    )
+                    for ((text, floors, cabs) in cases) {
+                        val file = f.directory.resolve("elevators.yml")
+                        file.writeText(text)
+                        val module = ElevatorsModule(f.logger, f.plugin)
+                        assertEquals(floors, module.getElevators().flatMap { it.getFloors() }.map { it.id }, text)
+                        assertEquals(cabs, module.getTransitCabs().map { it.name }, text)
+                        // Saving would drop the skipped entry from the file.
+                        assertFailsWith<IllegalArgumentException> { module.createElevator("other", "stone") }
+                        assertEquals(text, file.readText())
                     }
                 }
             }
@@ -261,9 +367,9 @@ class ElevatorsModuleTest {
                     module.createElevator("tower", "stone")
                     module.createFloor("tower-G", Location(f.world, .5, 60.0, .5))
                     val file = f.directory.resolve("elevators.yml")
-                    val broken = file.readText().replace("G:", "'0':")
+                    val broken = file.readText().replace("G:", "B0:")
                     file.writeText(broken)
-                    assertTrue(f.reload(module).startsWith("Reload failed: Invalid floor tower-0"))
+                    assertTrue(f.reload(module).startsWith("Reload failed: Invalid floor tower-B0"))
                     assertEquals("tower-G", module.getFloor("tower-G")?.id)
                     verify(floors.constructed().first(), never()).cleanup()
                     assertFailsWith<IllegalArgumentException> { module.createElevator("other", "stone") }
@@ -424,6 +530,7 @@ class ElevatorsModuleTest {
         val f = Fixture()
         try {
             mockStatic(Bukkit::class.java).use { bukkit ->
+                bukkit.`when`<org.bukkit.plugin.PluginManager> { Bukkit.getPluginManager() }.thenReturn(f.pluginManager)
                 bukkit.`when`<BukkitScheduler> { Bukkit.getScheduler() }.thenReturn(f.scheduler)
                 val module = ElevatorsModule(f.logger, f.plugin)
                 module.createElevator("tower", "stone")
@@ -587,6 +694,7 @@ class ElevatorsModuleTest {
         val f = Fixture()
         try {
             mockStatic(Bukkit::class.java).use { bukkit ->
+                bukkit.`when`<org.bukkit.plugin.PluginManager> { Bukkit.getPluginManager() }.thenReturn(f.pluginManager)
                 bukkit.`when`<BukkitScheduler> { Bukkit.getScheduler() }.thenReturn(f.scheduler)
                 bukkit.`when`<World> { Bukkit.getWorld(NamespacedKey.minecraft("overworld")) }.thenReturn(f.world)
                 val module = ElevatorsModule(f.logger, f.plugin)
@@ -632,6 +740,7 @@ class ElevatorsModuleTest {
         val f = Fixture()
         try {
             mockStatic(Bukkit::class.java).use { bukkit ->
+                bukkit.`when`<org.bukkit.plugin.PluginManager> { Bukkit.getPluginManager() }.thenReturn(f.pluginManager)
                 bukkit.`when`<BukkitScheduler> { Bukkit.getScheduler() }.thenReturn(f.scheduler)
                 val module = ElevatorsModule(f.logger, f.plugin)
                 module.createElevator("tower", "stone")
@@ -767,6 +876,7 @@ class ElevatorsModuleTest {
             val f = Fixture()
             try {
                 mockStatic(Bukkit::class.java).use { bukkit ->
+                    bukkit.`when`<org.bukkit.plugin.PluginManager> { Bukkit.getPluginManager() }.thenReturn(f.pluginManager)
                     bukkit.`when`<BukkitScheduler> { Bukkit.getScheduler() }.thenReturn(f.scheduler)
                     val module = ElevatorsModule(f.logger, f.plugin)
                     module.createElevator("tower", "stone")
@@ -822,6 +932,7 @@ class ElevatorsModuleTest {
             val f = Fixture()
             try {
                 mockStatic(Bukkit::class.java).use { bukkit ->
+                    bukkit.`when`<org.bukkit.plugin.PluginManager> { Bukkit.getPluginManager() }.thenReturn(f.pluginManager)
                     bukkit.`when`<BukkitScheduler> { Bukkit.getScheduler() }.thenReturn(f.scheduler)
                     val cab = ElevatorCab.at(Location(f.world, .5, 60.0, .5))
                     f.player(cab.location.clone())

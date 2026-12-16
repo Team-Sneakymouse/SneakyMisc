@@ -14,6 +14,16 @@ class Elevator(val name: String, var style: String) {
     fun restrictedFloorIds(): Set<String> = restricted
 
     fun getFloor(id: String): ElevatorFloor? = floors[id]
+
+    /**
+     * The floor a typed, linked or selected [label] means. A floor with exactly that label wins, so an old floor 1 beside
+     * G stays its own floor. Then aliases apply (1 is G, 2B is B2), and B1 finds an old plain B.
+     */
+    fun findFloor(label: String): ElevatorFloor? {
+        getFloor("$name-$label")?.let { return it }
+        val canonical = ElevatorFloorLabels.canonical(label)
+        return getFloor("$name-$canonical") ?: if (canonical == "B1") getFloor("$name-B") else null
+    }
     fun getFloors(): Collection<ElevatorFloor> = floors.values
     internal fun addFloor(floor: ElevatorFloor) { floors[floor.id] = floor }
     internal fun removeFloor(floor: ElevatorFloor) { floors.remove(floor.id); restricted.remove(floor.id) }
