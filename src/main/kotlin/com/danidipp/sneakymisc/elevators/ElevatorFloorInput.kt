@@ -1,7 +1,8 @@
 package com.danidipp.sneakymisc.elevators
 
 /**
- * Keypad entry. Numbered floors take two digits (tens, then ones); `01` is G.
+ * Keypad entry. Numbered floors take two digits (tens, then ones); `01` is floor 1, which
+ * [Elevator.findFloor] turns into G unless the elevator has an old floor 1 of its own.
  * B starts a basement entry that completes with a single digit. Empty input never inherits the current floor.
  */
 internal class ElevatorFloorInput {
@@ -25,7 +26,7 @@ internal class ElevatorFloorInput {
             return null
         }
         ones = value
-        return ElevatorFloorLabels.canonical((tens!! * 10 + value).toString())
+        return (tens!! * 10 + value).toString()
     }
 
     /** B only works as the first key. */

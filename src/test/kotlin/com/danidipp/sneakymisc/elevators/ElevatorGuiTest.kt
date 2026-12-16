@@ -146,13 +146,13 @@ class ElevatorGuiTest {
         }
     }
 
-    @Test fun `numbered input shows left tens and right ones and zero one selects G`() = scenario { f ->
+    @Test fun `numbered input shows left tens and right ones and zero one selects floor 1`() = scenario { f ->
         f.click(39) // 0
         assertEquals("display_0l", f.shown(4))
         f.click(12) // 1
         assertEquals("display_1r", f.shown(5))
         f.next()
-        verify(f.module).select(f.player, f.floor, "G")
+        verify(f.module).select(f.player, f.floor, "1") // Elevator.findFloor makes it G.
     }
 
     @Test fun `B after a digit is ignored`() = scenario { f ->

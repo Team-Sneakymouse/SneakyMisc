@@ -10,6 +10,11 @@ class ElevatorFloorLabelsTest {
         }
     }
 
+    @Test fun `floors saved as 0 1 and plain B still load`() {
+        for (label in listOf("0", "1", "B", "G", "2", "B1")) assertTrue(ElevatorFloorLabels.isStored(label), label)
+        for (label in listOf("B0", "B10", "01", "100", "1B", "g", "")) assertFalse(ElevatorFloorLabels.isStored(label), label)
+    }
+
     @Test fun `aliases map 1 to G and digit-B to B-digit`() {
         assertEquals("G", ElevatorFloorLabels.canonical("1"))
         assertEquals("B1", ElevatorFloorLabels.canonical("1B"))
