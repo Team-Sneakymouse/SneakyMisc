@@ -6,7 +6,6 @@ import com.danidipp.sneakymisc.crates.CratesModule
 import com.danidipp.sneakymisc.elevators.ElevatorsModule
 import com.danidipp.sneakymisc.forceloadregion.ForceLoadRegionModule
 import com.danidipp.sneakymisc.worldpaste.WorldPasteModule
-import com.danidipp.sneakymisc.leaderboards.LeaderboardsModule
 import com.danidipp.sneakymisc.lomarchive.LomArchiveModule
 import com.danidipp.sneakymisc.magicspells.MagicSpellsModule
 import com.danidipp.sneakymisc.nophysics.NoPhysicsModule
@@ -36,7 +35,6 @@ class SneakyMisc : JavaPlugin() {
         if (dependenciesAvailable(MagicSpellsModule.deps))       registerModule(MagicSpellsModule(this))
         if (dependenciesAvailable(ForceLoadRegionModule.deps))  registerModule(ForceLoadRegionModule())
         if (dependenciesAvailable(WorldPasteModule.deps))       registerModule(WorldPasteModule(this))
-        if (dependenciesAvailable(LeaderboardsModule.deps))     registerModule(LeaderboardsModule(this))
         registerModule(PaintingsModule())
         registerModule(DeathSoundModule())
         // SneakyDB is optional; without it the mechanic logs one line at startup and records nothing.

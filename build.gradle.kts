@@ -74,7 +74,6 @@ dependencies {
 	compileOnly("com.sk89q.worldedit:worldedit-core:7.4.0") {
 		isTransitive = false
 	}
-	compileOnly("io.github.team-sneakymouse:sneakypocketbase-api:2026.10.09-70effb404392")
 	// sneakyutils and sneakyutils-common must share one version: both carry com.sneakyutils.util.ServerUtil.
 	compileOnly("io.github.team-sneakymouse:sneakyutils:2026.11.11-eca9fb017f37")
 	// Bundled so the Velocity entry point has ServerUtil; proxies have no SneakyUtils plugin.
@@ -86,10 +85,6 @@ dependencies {
 	testImplementation("org.mockito:mockito-core:5.23.0")
 	testImplementation("io.papermc.paper:paper-api:26.2.build.117-stable")
 	testImplementation("me.clip:placeholderapi:2.11.6")
-	testImplementation("io.github.team-sneakymouse:sneakyvariables:2026.11.17-8fcaabc393e3") {
-		isTransitive = false
-	}
-	testImplementation("io.github.team-sneakymouse:sneakypocketbase-api:2026.10.09-70effb404392")
 	testImplementation("io.github.team-sneakymouse:sneakydb-api:2026.11.17-452c61d0f480")
 	testImplementation("com.velocitypowered:velocity-api:3.4.0-SNAPSHOT")
 	testCompileOnly("io.github.team-sneakymouse:sneakyutils:2026.11.11-eca9fb017f37")

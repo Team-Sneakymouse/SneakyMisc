@@ -56,20 +56,6 @@ A fixed-size physical cab away from playable areas, used exclusively for one ele
 **Elevator Style**:
 A tag identifying a cab's wall design. Elevators and transit cabs with the same elevator style share a compatible pool; all styles use the same cab dimensions.
 
-### Leaderboards
-
-**Leaderboard**:
-A named ranking of accounts or characters by a numeric value.
-_Avoid_: scoreboard, ranking board
-
-**Leaderboard Subject**:
-The account or character whose value is ranked on a leaderboard.
-_Avoid_: player, account key
-
-**Leaderboard Entry**:
-A leaderboard subject's value and display name within a leaderboard.
-_Avoid_: record, row
-
 ### Phonebook
 
 **Phonebook**:
