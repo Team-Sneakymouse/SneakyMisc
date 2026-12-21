@@ -14,6 +14,7 @@ import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryDragEvent
 import org.bukkit.event.inventory.InventoryOpenEvent
 import org.bukkit.event.inventory.InventoryType
+import org.bukkit.event.player.PlayerSwapHandItemsEvent
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryView
 import org.bukkit.inventory.ItemStack
@@ -36,6 +37,7 @@ class CrateGuiTest {
     init {
         `when`(crate.isValid(player)).thenReturn(true)
         `when`(crate.definition).thenReturn(definition)
+        `when`(crate.heldSlot).thenReturn(null)
         `when`(inventory.holder).thenReturn(crate)
         `when`(inventory.size).thenReturn(36)
         `when`(view.topInventory).thenReturn(inventory)
@@ -108,11 +110,34 @@ class CrateGuiTest {
     }
 
     @Test
+    fun `clicks and drags on the slot of a crate open from the hand are cancelled`() {
+        `when`(crate.heldSlot).thenReturn(2)
+        // Slot 38 of the view is hotbar slot 2 in these mocks, 39 is hotbar slot 3.
+        assertTrue(click(InventoryAction.PICKUP_ALL, magicItem(), slot = 38).isCancelled)
+        assertFalse(click(InventoryAction.PICKUP_ALL, magicItem(), slot = 39).isCancelled)
+        assertTrue(drag(mapOf(38 to magicItem())).isCancelled)
+    }
+
+    @Test
+    fun `an open crate cannot be swapped to the offhand`() {
+        `when`(player.openInventory).thenReturn(view)
+        `when`(playerInventory.heldItemSlot).thenReturn(2)
+        fun swap() = PlayerSwapHandItemsEvent(player, magicItem(), magicItem()).also {
+            CrateGui.listener.javaClass.getMethod("onSwapHands", PlayerSwapHandItemsEvent::class.java)
+                .invoke(CrateGui.listener, it)
+        }
+        assertFalse(swap().isCancelled)
+        `when`(crate.heldSlot).thenReturn(2)
+        assertTrue(swap().isCancelled)
+    }
+
+    @Test
     fun `a jigsaw MagicItem in a storage slot can be withdrawn`() {
         assertFalse(click(InventoryAction.PICKUP_ALL, magicItem(material = Material.JIGSAW)).isCancelled)
     }
 
     private fun drag(items: Map<Int, ItemStack>): InventoryDragEvent {
+        items.keys.forEach { `when`(view.convertSlot(it)).thenReturn(if (it < 36) it else it - 36) }
         val event = InventoryDragEvent(view, null, magicItem(), false, items)
         CrateGui.listener.javaClass.getMethod("onInventoryDrag", InventoryDragEvent::class.java)
             .invoke(CrateGui.listener, event)

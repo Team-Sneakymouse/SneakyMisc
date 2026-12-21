@@ -8,17 +8,21 @@ import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.Sound
 import org.bukkit.SoundCategory
+import org.bukkit.Tag
 import org.bukkit.entity.Player
 import org.bukkit.event.Event
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
+import org.bukkit.event.entity.PlayerDeathEvent
 import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.InventoryAction
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryCloseEvent
 import org.bukkit.event.inventory.InventoryDragEvent
 import org.bukkit.event.inventory.InventoryOpenEvent
+import org.bukkit.event.player.PlayerDropItemEvent
+import org.bukkit.event.player.PlayerSwapHandItemsEvent
 import org.bukkit.inventory.ItemStack
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.EventExecutor
@@ -76,6 +80,8 @@ object CrateGui {
                 Crate.forget(backpack)
             }
             val crate = Crate.get(backpack) ?: Crate(backpack)
+            // Another plugin may have cancelled an earlier opening, which leaves no close event to unlock the slot.
+            if (crate.inventory.viewers.isEmpty()) crate.unlockHeldSlot()
             if (crate.isValid(player)) player.openInventory(crate.inventory)
         }.onFailure {
             SneakyMisc.getInstance().logger.warning("Could not open CMI backpack as a crate: ${it.message}")
@@ -93,8 +99,17 @@ object CrateGui {
                 return
             }
 
+            val topSize = event.view.topInventory.size
+            val lockedSlot = crate.heldSlot
+            if (lockedSlot != null &&
+                HeldCrateLock.blocksDrag(lockedSlot, event.rawSlots.filter { it >= topSize }.map(event.view::convertSlot))
+            ) {
+                event.isCancelled = true
+                return
+            }
+
             for ((rawSlot, item) in event.newItems) {
-                if (rawSlot >= event.view.topInventory.size) continue
+                if (rawSlot >= topSize) continue
                 if (rawSlot !in storageSlots || !definition.accepts(item)) {
                     event.isCancelled = true
                     return
@@ -108,6 +123,19 @@ object CrateGui {
             if (!crate.isValid(event.whoClicked as? Player)) {
                 event.isCancelled = true
                 Bukkit.getScheduler().runTask(SneakyMisc.getInstance(), Runnable { event.view.close() })
+                return
+            }
+
+            val lockedSlot = crate.heldSlot
+            if (lockedSlot != null && HeldCrateLock.blocksClick(
+                    lockedSlot,
+                    playerSlot = event.slot.takeIf { event.clickedInventory == event.view.bottomInventory },
+                    hotbarButton = event.hotbarButton,
+                    action = event.action,
+                    lockedSlotMatchesCursor = event.whoClicked.inventory.getItem(lockedSlot)?.isSimilar(event.cursor) == true,
+                )
+            ) {
+                event.isCancelled = true
                 return
             }
 
@@ -137,6 +165,18 @@ object CrateGui {
         }
 
         @EventHandler(ignoreCancelled = true)
+        fun onSwapHands(event: PlayerSwapHandItemsEvent) {
+            if (holdsOpenCrate(event.player)) event.isCancelled = true
+        }
+
+        @EventHandler(ignoreCancelled = true)
+        fun onDrop(event: PlayerDropItemEvent) {
+            if (!Tag.SHULKER_BOXES.isTagged(event.itemDrop.itemStack.type) || !holdsOpenCrate(event.player)) return
+            // The item has already left the slot here. Other shulker boxes can still be dropped.
+            if (openCrate(event.player)?.isValid() == false) event.isCancelled = true
+        }
+
+        @EventHandler(ignoreCancelled = true)
         fun onInventoryOpen(event: InventoryOpenEvent) {
             if (event.inventory.holder is org.bukkit.block.ShulkerBox) {
                 event.isCancelled = true
@@ -150,6 +190,7 @@ object CrateGui {
                 return
             }
 
+            crate.lockHeldSlot(player)
             crate.definition?.let { event.inventory.maxStackSize = it.maxStackSize }
             player.playSound(crate.location, Sound.BLOCK_CHEST_OPEN, SoundCategory.BLOCKS, 1.0f, 1.0f)
             if (player.hasPermission(DEBUG_PERMISSION)) {
@@ -158,6 +199,22 @@ object CrateGui {
                     NamedTextColor.GRAY,
                 ))
             }
+        }
+
+        /**
+         * Paper collects the drops before the event and closes the window only after it, when the drops are already
+         * spawned. Closing here first saves the crate through the normal close path while its slot still holds it;
+         * the drop collected from that slot is then swapped for the saved item.
+         */
+        @EventHandler(priority = EventPriority.LOWEST)
+        fun onDeath(event: PlayerDeathEvent) {
+            val player = event.player
+            val slot = openCrate(player)?.heldSlot ?: return
+            val before = player.inventory.getItem(slot)?.clone() ?: return
+            player.closeInventory()
+            val saved = player.inventory.getItem(slot) ?: return
+            val drop = event.drops.indexOfFirst { it == before }
+            if (drop >= 0) event.drops[drop] = saved.clone()
         }
 
         @EventHandler
@@ -171,11 +228,18 @@ object CrateGui {
             } else {
                 player.sendActionBar(Component.text("Inconsistent crate state", NamedTextColor.RED))
             }
+            crate.unlockHeldSlot()
         }
     }
 
     fun isDecoration(item: ItemStack?): Boolean =
         item?.itemMeta?.persistentDataContainer?.has(decorationKey, PersistentDataType.BYTE) == true
+
+    private fun openCrate(player: Player): Crate? = player.openInventory.topInventory.holder as? Crate
+
+    /** Whether the item in the player's main hand is a crate whose window is open. */
+    fun holdsOpenCrate(player: Player): Boolean =
+        openCrate(player)?.heldSlot == player.inventory.heldItemSlot
 
     private fun markDecoration(item: ItemStack): ItemStack {
         val meta = item.itemMeta
