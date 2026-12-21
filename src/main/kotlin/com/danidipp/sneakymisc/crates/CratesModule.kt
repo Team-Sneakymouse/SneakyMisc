@@ -14,4 +14,6 @@ class CratesModule(plugin: SneakyMisc) : SneakyModule() {
     init {
         CrateGui.registerExternalEvents(plugin)
     }
+
+    override fun stop() = CrateGui.closeAll()
 }
