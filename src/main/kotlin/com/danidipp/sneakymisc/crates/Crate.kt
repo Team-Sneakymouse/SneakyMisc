@@ -38,12 +38,7 @@ class Crate : InventoryHolder {
                 val shulker = event.entity as? Shulker ?: return
                 if (!shulker.scoreboardTags.contains(CrateUtils.ENTITY_TAG)) return
 
-                val crate = get(shulker)
-                if (crate == null) {
-                    SneakyMisc.getInstance().logger.warning("Crate not found for shulker ${shulker.uniqueId}")
-                    return
-                }
-
+                val crate = get(shulker) ?: Crate(shulker)
                 event.drops.clear()
                 event.droppedExp = 0
                 crate.poof()
@@ -91,7 +86,16 @@ class Crate : InventoryHolder {
             }
         }
 
-        fun get(shulker: Shulker): Crate? = crates[shulker.uniqueId]
+        /**
+         * A placed crate comes back from a chunk reload as a new entity with the same UUID. A crate made for the old
+         * entity is forgotten here, so the caller builds one that works on the shulker standing in the world.
+         */
+        fun get(shulker: Shulker): Crate? {
+            val crate = crates[shulker.uniqueId] ?: return null
+            if (crate.shulker === shulker) return crate
+            crates.remove(shulker.uniqueId)
+            return null
+        }
 
         fun get(uuid: UUID): Crate? = crates[uuid]
 
