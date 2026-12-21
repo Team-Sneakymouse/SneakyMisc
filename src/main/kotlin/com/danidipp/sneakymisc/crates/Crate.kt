@@ -48,6 +48,7 @@ class Crate : InventoryHolder {
             fun onShulkerBoxPlace(event: BlockPlaceEvent) {
                 if (!Tag.SHULKER_BOXES.isTagged(event.block.type)) return
                 event.isCancelled = true
+                if (CrateGui.holdsOpenCrate(event.player)) return
                 val prepared = CrateMigration.prepare(event.itemInHand)
                 if (prepared.resolution.definitionOrNull(event.player) == null) return
                 val item = prepared.item.clone().apply { amount = 1 }
@@ -129,6 +130,9 @@ class Crate : InventoryHolder {
     private var shulker: Shulker?
     private var itemDisplay: ItemDisplay?
 
+    /** The hotbar slot of a crate opened from the hand, while its window is open. */
+    private var heldSlot: Int? = null
+
     constructor(backpack: Any) {
         type = CrateType.BACKPACK
         inventoryInternal = inventoryFromShulkerBox(backpackShulkerBox(backpack))
@@ -184,6 +188,18 @@ class Crate : InventoryHolder {
         return resolution.definitionOrNull(player) != null && hasSource()
     }
 
+    /** Remembers which hotbar slot this crate was opened from, so [save] writes back to that slot. */
+    fun lockHeldSlot(player: Player) {
+        if (type == CrateType.BACKPACK) heldSlot = player.inventory.heldItemSlot
+    }
+
+    fun unlockHeldSlot() {
+        heldSlot = null
+    }
+
+    /** Whether the crate item itself sits in this slot of the player's inventory and has to stay there. */
+    fun locksSlot(slot: Int): Boolean = heldSlot == slot
+
     fun replaceBackpackItem(item: ItemStack) {
         check(inventoryInternal.viewers.isEmpty()) { "Cannot replace an open backpack." }
         val source = backpack ?: return
@@ -212,7 +228,7 @@ class Crate : InventoryHolder {
 
         val backpack = backpack ?: return false
         val player = backpackPlayer(backpack) ?: return false
-        val itemInHand = player.inventory.itemInMainHand
+        val itemInHand = player.inventory.getItem(heldSlot ?: player.inventory.heldItemSlot) ?: ItemStack.empty()
         val expected = backpackShulkerBox(backpack)
         return when {
             !Tag.SHULKER_BOXES.isTagged(itemInHand.type) -> {
@@ -278,7 +294,7 @@ class Crate : InventoryHolder {
                 item.itemMeta = itemMeta
 
                 if (type == CrateType.BACKPACK) {
-                    backpack?.let(::backpackPlayer)?.inventory?.setItemInMainHand(item)
+                    backpack?.let(::backpackPlayer)?.inventory?.let { it.setItem(heldSlot ?: it.heldItemSlot, item) }
                 } else {
                     shulker?.equipment?.setHelmet(item, true)
                 }

@@ -8,6 +8,7 @@ import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.Sound
 import org.bukkit.SoundCategory
+import org.bukkit.Tag
 import org.bukkit.entity.Player
 import org.bukkit.event.Event
 import org.bukkit.event.EventHandler
@@ -19,6 +20,8 @@ import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryCloseEvent
 import org.bukkit.event.inventory.InventoryDragEvent
 import org.bukkit.event.inventory.InventoryOpenEvent
+import org.bukkit.event.player.PlayerDropItemEvent
+import org.bukkit.event.player.PlayerSwapHandItemsEvent
 import org.bukkit.inventory.ItemStack
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.EventExecutor
@@ -94,7 +97,11 @@ object CrateGui {
             }
 
             for ((rawSlot, item) in event.newItems) {
-                if (rawSlot >= event.view.topInventory.size) continue
+                if (rawSlot >= event.view.topInventory.size) {
+                    if (!crate.locksSlot(event.view.convertSlot(rawSlot))) continue
+                    event.isCancelled = true
+                    return
+                }
                 if (rawSlot !in storageSlots || !definition.accepts(item)) {
                     event.isCancelled = true
                     return
@@ -108,6 +115,11 @@ object CrateGui {
             if (!crate.isValid(event.whoClicked as? Player)) {
                 event.isCancelled = true
                 Bukkit.getScheduler().runTask(SneakyMisc.getInstance(), Runnable { event.view.close() })
+                return
+            }
+
+            if (touchesOpenCrate(crate, event)) {
+                event.isCancelled = true
                 return
             }
 
@@ -137,6 +149,18 @@ object CrateGui {
         }
 
         @EventHandler(ignoreCancelled = true)
+        fun onSwapHands(event: PlayerSwapHandItemsEvent) {
+            if (holdsOpenCrate(event.player)) event.isCancelled = true
+        }
+
+        @EventHandler(ignoreCancelled = true)
+        fun onDrop(event: PlayerDropItemEvent) {
+            if (!Tag.SHULKER_BOXES.isTagged(event.itemDrop.itemStack.type) || !holdsOpenCrate(event.player)) return
+            // The item has already left the slot here. Other shulker boxes can still be dropped.
+            if (openCrate(event.player)?.isValid() == false) event.isCancelled = true
+        }
+
+        @EventHandler(ignoreCancelled = true)
         fun onInventoryOpen(event: InventoryOpenEvent) {
             if (event.inventory.holder is org.bukkit.block.ShulkerBox) {
                 event.isCancelled = true
@@ -150,6 +174,7 @@ object CrateGui {
                 return
             }
 
+            crate.lockHeldSlot(player)
             crate.definition?.let { event.inventory.maxStackSize = it.maxStackSize }
             player.playSound(crate.location, Sound.BLOCK_CHEST_OPEN, SoundCategory.BLOCKS, 1.0f, 1.0f)
             if (player.hasPermission(DEBUG_PERMISSION)) {
@@ -171,11 +196,26 @@ object CrateGui {
             } else {
                 player.sendActionBar(Component.text("Inconsistent crate state", NamedTextColor.RED))
             }
+            crate.unlockHeldSlot()
         }
     }
 
     fun isDecoration(item: ItemStack?): Boolean =
         item?.itemMeta?.persistentDataContainer?.has(decorationKey, PersistentDataType.BYTE) == true
+
+    private fun openCrate(player: Player): Crate? = player.openInventory.topInventory.holder as? Crate
+
+    /** Whether the item in the player's main hand is a crate whose window is open. */
+    fun holdsOpenCrate(player: Player): Boolean =
+        openCrate(player)?.locksSlot(player.inventory.heldItemSlot) == true
+
+    /** The crate item stays in its slot while it is open: its contents are only written back to it on close. */
+    private fun touchesOpenCrate(crate: Crate, event: InventoryClickEvent): Boolean {
+        if (event.hotbarButton >= 0 && crate.locksSlot(event.hotbarButton)) return true
+        if (event.clickedInventory == event.view.bottomInventory && crate.locksSlot(event.slot)) return true
+        if (event.action != InventoryAction.COLLECT_TO_CURSOR) return false
+        return (0..8).any { crate.locksSlot(it) && event.whoClicked.inventory.getItem(it)?.isSimilar(event.cursor) == true }
+    }
 
     private fun markDecoration(item: ItemStack): ItemStack {
         val meta = item.itemMeta
