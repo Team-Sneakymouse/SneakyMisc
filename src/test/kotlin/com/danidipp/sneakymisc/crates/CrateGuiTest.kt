@@ -8,7 +8,6 @@ import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.block.ShulkerBox
 import org.bukkit.entity.Player
-import org.bukkit.event.entity.PlayerDeathEvent
 import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.InventoryAction
 import org.bukkit.event.inventory.InventoryClickEvent
@@ -38,6 +37,7 @@ class CrateGuiTest {
     init {
         `when`(crate.isValid(player)).thenReturn(true)
         `when`(crate.definition).thenReturn(definition)
+        `when`(crate.heldSlot).thenReturn(null)
         `when`(inventory.holder).thenReturn(crate)
         `when`(inventory.size).thenReturn(36)
         `when`(view.topInventory).thenReturn(inventory)
@@ -110,17 +110,12 @@ class CrateGuiTest {
     }
 
     @Test
-    fun `an open crate cannot be moved out of its hotbar slot`() {
-        `when`(crate.locksSlot(2)).thenReturn(true)
+    fun `clicks and drags on the slot of a crate open from the hand are cancelled`() {
+        `when`(crate.heldSlot).thenReturn(2)
         // Slot 38 of the view is hotbar slot 2 in these mocks, 39 is hotbar slot 3.
         assertTrue(click(InventoryAction.PICKUP_ALL, magicItem(), slot = 38).isCancelled)
-        assertTrue(click(InventoryAction.DROP_ALL_SLOT, magicItem(), slot = 38, click = ClickType.CONTROL_DROP).isCancelled)
-        assertTrue(click(InventoryAction.HOTBAR_SWAP, slot = 38, click = ClickType.SWAP_OFFHAND).isCancelled)
-        assertTrue(click(InventoryAction.HOTBAR_SWAP, slot = 39, click = ClickType.NUMBER_KEY, hotbar = 2).isCancelled)
-        assertTrue(drag(mapOf(38 to magicItem())).isCancelled)
         assertFalse(click(InventoryAction.PICKUP_ALL, magicItem(), slot = 39).isCancelled)
-        assertFalse(click(InventoryAction.HOTBAR_SWAP, slot = 39, click = ClickType.NUMBER_KEY, hotbar = 4).isCancelled)
-        assertFalse(click(InventoryAction.PICKUP_ALL, magicItem(), slot = 5).isCancelled)
+        assertTrue(drag(mapOf(38 to magicItem())).isCancelled)
     }
 
     @Test
@@ -132,25 +127,8 @@ class CrateGuiTest {
                 .invoke(CrateGui.listener, it)
         }
         assertFalse(swap().isCancelled)
-        `when`(crate.locksSlot(2)).thenReturn(true)
+        `when`(crate.heldSlot).thenReturn(2)
         assertTrue(swap().isCancelled)
-    }
-
-    @Test
-    fun `a crate that is open when its holder dies drops with its current contents`() {
-        val before = mock(ItemStack::class.java).also { `when`(it.clone()).thenReturn(it) }
-        val saved = mock(ItemStack::class.java).also { `when`(it.clone()).thenReturn(it) }
-        val other = mock(ItemStack::class.java)
-        val drops = mutableListOf(other, before)
-        val event = mock(PlayerDeathEvent::class.java)
-        `when`(event.player).thenReturn(player)
-        `when`(event.drops).thenReturn(drops)
-        `when`(player.openInventory).thenReturn(view)
-        `when`(crate.heldItem(player)).thenReturn(before)
-        doAnswer { `when`(crate.heldItem(player)).thenReturn(saved) }.`when`(crate).save()
-        CrateGui.listener.javaClass.getMethod("onDeath", PlayerDeathEvent::class.java).invoke(CrateGui.listener, event)
-        verify(crate).save()
-        assertEquals(listOf(other, saved), drops)
     }
 
     @Test

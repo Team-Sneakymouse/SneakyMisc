@@ -99,12 +99,17 @@ object CrateGui {
                 return
             }
 
+            val topSize = event.view.topInventory.size
+            val lockedSlot = crate.heldSlot
+            if (lockedSlot != null &&
+                HeldCrateLock.blocksDrag(lockedSlot, event.rawSlots.filter { it >= topSize }.map(event.view::convertSlot))
+            ) {
+                event.isCancelled = true
+                return
+            }
+
             for ((rawSlot, item) in event.newItems) {
-                if (rawSlot >= event.view.topInventory.size) {
-                    if (!crate.locksSlot(event.view.convertSlot(rawSlot))) continue
-                    event.isCancelled = true
-                    return
-                }
+                if (rawSlot >= topSize) continue
                 if (rawSlot !in storageSlots || !definition.accepts(item)) {
                     event.isCancelled = true
                     return
@@ -121,7 +126,15 @@ object CrateGui {
                 return
             }
 
-            if (touchesOpenCrate(crate, event)) {
+            val lockedSlot = crate.heldSlot
+            if (lockedSlot != null && HeldCrateLock.blocksClick(
+                    lockedSlot,
+                    playerSlot = event.slot.takeIf { event.clickedInventory == event.view.bottomInventory },
+                    hotbarButton = event.hotbarButton,
+                    action = event.action,
+                    lockedSlotMatchesCursor = event.whoClicked.inventory.getItem(lockedSlot)?.isSimilar(event.cursor) == true,
+                )
+            ) {
                 event.isCancelled = true
                 return
             }
@@ -188,13 +201,18 @@ object CrateGui {
             }
         }
 
-        /** The drops are collected before the window closes, so the crate among them needs its current contents. */
+        /**
+         * Paper collects the drops before the event and closes the window only after it, when the drops are already
+         * spawned. Closing here first saves the crate through the normal close path while its slot still holds it;
+         * the drop collected from that slot is then swapped for the saved item.
+         */
         @EventHandler(priority = EventPriority.LOWEST)
         fun onDeath(event: PlayerDeathEvent) {
-            val crate = openCrate(event.player) ?: return
-            val before = crate.heldItem(event.player)?.clone() ?: return
-            crate.save()
-            val saved = crate.heldItem(event.player) ?: return
+            val player = event.player
+            val slot = openCrate(player)?.heldSlot ?: return
+            val before = player.inventory.getItem(slot)?.clone() ?: return
+            player.closeInventory()
+            val saved = player.inventory.getItem(slot) ?: return
             val drop = event.drops.indexOfFirst { it == before }
             if (drop >= 0) event.drops[drop] = saved.clone()
         }
@@ -221,15 +239,7 @@ object CrateGui {
 
     /** Whether the item in the player's main hand is a crate whose window is open. */
     fun holdsOpenCrate(player: Player): Boolean =
-        openCrate(player)?.locksSlot(player.inventory.heldItemSlot) == true
-
-    /** The crate item stays in its slot while it is open: its contents are only written back to it on close. */
-    private fun touchesOpenCrate(crate: Crate, event: InventoryClickEvent): Boolean {
-        if (event.hotbarButton >= 0 && crate.locksSlot(event.hotbarButton)) return true
-        if (event.clickedInventory == event.view.bottomInventory && crate.locksSlot(event.slot)) return true
-        if (event.action != InventoryAction.COLLECT_TO_CURSOR) return false
-        return (0..8).any { crate.locksSlot(it) && event.whoClicked.inventory.getItem(it)?.isSimilar(event.cursor) == true }
-    }
+        openCrate(player)?.heldSlot == player.inventory.heldItemSlot
 
     private fun markDecoration(item: ItemStack): ItemStack {
         val meta = item.itemMeta
