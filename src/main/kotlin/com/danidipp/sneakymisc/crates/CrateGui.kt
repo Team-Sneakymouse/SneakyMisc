@@ -14,6 +14,7 @@ import org.bukkit.event.Event
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
+import org.bukkit.event.entity.PlayerDeathEvent
 import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.InventoryAction
 import org.bukkit.event.inventory.InventoryClickEvent
@@ -79,6 +80,8 @@ object CrateGui {
                 Crate.forget(backpack)
             }
             val crate = Crate.get(backpack) ?: Crate(backpack)
+            // Another plugin may have cancelled an earlier opening, which leaves no close event to unlock the slot.
+            if (crate.inventory.viewers.isEmpty()) crate.unlockHeldSlot()
             if (crate.isValid(player)) player.openInventory(crate.inventory)
         }.onFailure {
             SneakyMisc.getInstance().logger.warning("Could not open CMI backpack as a crate: ${it.message}")
@@ -183,6 +186,17 @@ object CrateGui {
                     NamedTextColor.GRAY,
                 ))
             }
+        }
+
+        /** The drops are collected before the window closes, so the crate among them needs its current contents. */
+        @EventHandler(priority = EventPriority.LOWEST)
+        fun onDeath(event: PlayerDeathEvent) {
+            val crate = openCrate(event.player) ?: return
+            val before = crate.heldItem(event.player)?.clone() ?: return
+            crate.save()
+            val saved = crate.heldItem(event.player) ?: return
+            val drop = event.drops.indexOfFirst { it == before }
+            if (drop >= 0) event.drops[drop] = saved.clone()
         }
 
         @EventHandler

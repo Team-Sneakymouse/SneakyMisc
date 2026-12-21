@@ -8,6 +8,7 @@ import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.block.ShulkerBox
 import org.bukkit.entity.Player
+import org.bukkit.event.entity.PlayerDeathEvent
 import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.InventoryAction
 import org.bukkit.event.inventory.InventoryClickEvent
@@ -133,6 +134,23 @@ class CrateGuiTest {
         assertFalse(swap().isCancelled)
         `when`(crate.locksSlot(2)).thenReturn(true)
         assertTrue(swap().isCancelled)
+    }
+
+    @Test
+    fun `a crate that is open when its holder dies drops with its current contents`() {
+        val before = mock(ItemStack::class.java).also { `when`(it.clone()).thenReturn(it) }
+        val saved = mock(ItemStack::class.java).also { `when`(it.clone()).thenReturn(it) }
+        val other = mock(ItemStack::class.java)
+        val drops = mutableListOf(other, before)
+        val event = mock(PlayerDeathEvent::class.java)
+        `when`(event.player).thenReturn(player)
+        `when`(event.drops).thenReturn(drops)
+        `when`(player.openInventory).thenReturn(view)
+        `when`(crate.heldItem(player)).thenReturn(before)
+        doAnswer { `when`(crate.heldItem(player)).thenReturn(saved) }.`when`(crate).save()
+        CrateGui.listener.javaClass.getMethod("onDeath", PlayerDeathEvent::class.java).invoke(CrateGui.listener, event)
+        verify(crate).save()
+        assertEquals(listOf(other, saved), drops)
     }
 
     @Test

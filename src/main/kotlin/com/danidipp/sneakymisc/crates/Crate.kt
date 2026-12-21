@@ -200,6 +200,9 @@ class Crate : InventoryHolder {
     /** Whether the crate item itself sits in this slot of the player's inventory and has to stay there. */
     fun locksSlot(slot: Int): Boolean = heldSlot == slot
 
+    /** The crate item this crate was opened from, or null when it isn't open from the hand. */
+    fun heldItem(player: Player): ItemStack? = heldSlot?.let(player.inventory::getItem)
+
     fun replaceBackpackItem(item: ItemStack) {
         check(inventoryInternal.viewers.isEmpty()) { "Cannot replace an open backpack." }
         val source = backpack ?: return
