@@ -13,6 +13,8 @@ Resolution returns either a definition or a failure reason. When placement, open
 
 The GUI has nine storage slots. A full crate contains nine stacks at the contained MagicItem's configured `max-stack-size`, using the item's normal limit when the config does not override it. The GUI also uses this limit. Definitions are resolved from the current registry; reopening a GUI updates its inventory limit after a MagicSpells reload.
 
+A crate opened from the hand is written back to the hotbar slot it was opened from when the GUI closes. Until then the crate item is locked in that slot: it can't be clicked, swapped, dropped or placed.
+
 The crate ItemStack must have an explicit `minecraft:item_model`. Placement preserves it, and the GUI background copies it with custom model data strings set to `["background"]`. The model is not derived from the contained ID or copied from a registry template, so crates holding the same item can have different appearances. A missing model causes a resolution failure. GUI decorations carry `sneakymisc:crate_decoration` and are excluded from saved contents.
 
 `/cratecheck <player>` derives the success spell from the crate's own MagicItem ID, removes a trailing `WIP`, and appends `-success`. For example:

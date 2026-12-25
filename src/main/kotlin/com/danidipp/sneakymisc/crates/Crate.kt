@@ -25,6 +25,7 @@ import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryHolder
 import org.bukkit.inventory.ItemStack
+import org.bukkit.inventory.PlayerInventory
 import org.bukkit.inventory.meta.BlockStateMeta
 import java.util.UUID
 
@@ -38,12 +39,7 @@ class Crate : InventoryHolder {
                 val shulker = event.entity as? Shulker ?: return
                 if (!shulker.scoreboardTags.contains(CrateUtils.ENTITY_TAG)) return
 
-                val crate = get(shulker)
-                if (crate == null) {
-                    SneakyMisc.getInstance().logger.warning("Crate not found for shulker ${shulker.uniqueId}")
-                    return
-                }
-
+                val crate = of(shulker)
                 event.drops.clear()
                 event.droppedExp = 0
                 crate.poof()
@@ -53,6 +49,7 @@ class Crate : InventoryHolder {
             fun onShulkerBoxPlace(event: BlockPlaceEvent) {
                 if (!Tag.SHULKER_BOXES.isTagged(event.block.type)) return
                 event.isCancelled = true
+                if (CrateGui.holdsOpenCrate(event.player)) return
                 val prepared = CrateMigration.prepare(event.itemInHand)
                 if (prepared.resolution.definitionOrNull(event.player) == null) return
                 val item = prepared.item.clone().apply { amount = 1 }
@@ -73,7 +70,7 @@ class Crate : InventoryHolder {
                 if (!shulker.scoreboardTags.contains(CrateUtils.ENTITY_TAG)) return
 
                 event.isCancelled = true
-                val crate = get(shulker) ?: Crate(shulker)
+                val crate = of(shulker)
                 if (crate.migratePlaced().definitionOrNull(event.player) == null) return
                 if (crate.isValid(event.player)) event.player.openInventory(crate.inventory)
             }
@@ -83,7 +80,7 @@ class Crate : InventoryHolder {
                 val shulker = event.attacked as? Shulker ?: return
                 if (!shulker.scoreboardTags.contains(CrateUtils.ENTITY_TAG)) return
 
-                val crate = get(shulker) ?: Crate(shulker)
+                val crate = of(shulker)
                 crate.migratePlaced().definitionOrNull(event.player)
                 Bukkit.getScheduler().runTask(SneakyMisc.getInstance(), Runnable {
                     if (shulker.isValid) crate.poof()
@@ -91,7 +88,15 @@ class Crate : InventoryHolder {
             }
         }
 
-        fun get(shulker: Shulker): Crate? = crates[shulker.uniqueId]
+        /**
+         * The crate for this placed shulker. A placed crate comes back from a chunk reload as a new entity with the same
+         * UUID, so a stored crate made for the old entity is replaced by one that works on the shulker in the world.
+         */
+        fun of(shulker: Shulker): Crate {
+            crates[shulker.uniqueId]?.takeIf { it.isCurrent(shulker) }?.let { return it }
+            crates.remove(shulker.uniqueId)
+            return Crate(shulker)
+        }
 
         fun get(uuid: UUID): Crate? = crates[uuid]
 
@@ -124,6 +129,10 @@ class Crate : InventoryHolder {
     private var backpack: Any?
     private var shulker: Shulker?
     private var itemDisplay: ItemDisplay?
+
+    /** The hotbar slot of a crate opened from the hand, while its window is open. The crate item stays in it. */
+    var heldSlot: Int? = null
+        private set
 
     constructor(backpack: Any) {
         type = CrateType.BACKPACK
@@ -180,6 +189,21 @@ class Crate : InventoryHolder {
         return resolution.definitionOrNull(player) != null && hasSource()
     }
 
+    /** Remembers which hotbar slot this crate was opened from, so [save] writes back to that slot. */
+    fun lockHeldSlot(player: Player) {
+        if (type == CrateType.BACKPACK) heldSlot = player.inventory.heldItemSlot
+    }
+
+    fun unlockHeldSlot() {
+        heldSlot = null
+    }
+
+    /** Whether this crate works on this shulker entity, and not on one that was unloaded with its chunk. */
+    fun isCurrent(shulker: Shulker): Boolean = this.shulker === shulker
+
+    /** The slot holding the crate item a backpack crate was opened from: the locked slot, else the main hand. */
+    private fun sourceSlot(inventory: PlayerInventory): Int = heldSlot ?: inventory.heldItemSlot
+
     fun replaceBackpackItem(item: ItemStack) {
         check(inventoryInternal.viewers.isEmpty()) { "Cannot replace an open backpack." }
         val source = backpack ?: return
@@ -208,7 +232,7 @@ class Crate : InventoryHolder {
 
         val backpack = backpack ?: return false
         val player = backpackPlayer(backpack) ?: return false
-        val itemInHand = player.inventory.itemInMainHand
+        val itemInHand = player.inventory.getItem(sourceSlot(player.inventory)) ?: ItemStack.empty()
         val expected = backpackShulkerBox(backpack)
         return when {
             !Tag.SHULKER_BOXES.isTagged(itemInHand.type) -> {
@@ -274,7 +298,7 @@ class Crate : InventoryHolder {
                 item.itemMeta = itemMeta
 
                 if (type == CrateType.BACKPACK) {
-                    backpack?.let(::backpackPlayer)?.inventory?.setItemInMainHand(item)
+                    backpack?.let(::backpackPlayer)?.inventory?.let { it.setItem(sourceSlot(it), item) }
                 } else {
                     shulker?.equipment?.setHelmet(item, true)
                 }

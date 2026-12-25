@@ -1,5 +1,6 @@
 package com.danidipp.sneakymisc.worlddefinitions;
 
+import com.danidipp.sneakymisc.GeneratedDatapack;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -14,16 +15,12 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 
 /**
  * Builds a startup datapack from the small set of world settings exposed in worlds.yml.
@@ -36,6 +33,8 @@ public final class WorldDefinitionsBootstrapSupport {
     private static final Pattern ID = Pattern.compile("[a-z0-9._-]+:[a-z0-9._/-]+");
     private static final Pattern COLOR = Pattern.compile("#[0-9a-fA-F]{6}");
     private static final String PACK_NAME = "generated-worlds.zip";
+    private static final String PACK_MCMETA =
+        "{\"pack\":{\"description\":\"SneakyMisc configured worlds\",\"min_format\":[107,1],\"max_format\":[107,1]}}";
 
     private WorldDefinitionsBootstrapSupport() {}
 
@@ -66,7 +65,7 @@ public final class WorldDefinitionsBootstrapSupport {
                     throw new IllegalArgumentException("worlds.yml contains no definitions; remove it only if no configured worlds depend on it");
                 }
                 Path packPath = context.getDataDirectory().resolve(PACK_NAME);
-                writePack(packPath, entries);
+                GeneratedDatapack.write(packPath, PACK_MCMETA, entries);
                 // Paper 26.2 compares required pack titles before CraftRegistry is initialized.
                 // Plugin packs are already enabled on first discovery; do not force-enable this pack.
                 if (event.registrar().discoverPack(packPath, "worlds", options -> options.autoEnableOnServerStart(false)) == null) {
@@ -343,30 +342,6 @@ public final class WorldDefinitionsBootstrapSupport {
                 } else replaceStrings(value, from, to);
             }
         }
-    }
-
-    private static void writePack(Path packPath, Map<String, String> entries) throws IOException {
-        Files.createDirectories(packPath.getParent());
-        Path temporary = Files.createTempFile(packPath.getParent(), "generated-worlds-", ".zip");
-        try {
-            try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(temporary))) {
-                writeEntry(zip, "pack.mcmeta", "{\"pack\":{\"description\":\"SneakyMisc configured worlds\",\"min_format\":[107,1],\"max_format\":[107,1]}}");
-                for (Map.Entry<String, String> entry : entries.entrySet()) writeEntry(zip, entry.getKey(), entry.getValue());
-            }
-            try {
-                Files.move(temporary, packPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException ignored) {
-                Files.move(temporary, packPath, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
-    }
-
-    private static void writeEntry(ZipOutputStream zip, String path, String contents) throws IOException {
-        zip.putNextEntry(new ZipEntry(path));
-        zip.write(contents.getBytes(StandardCharsets.UTF_8));
-        zip.closeEntry();
     }
 
     private static JsonElement template(String resource) throws IOException {
