@@ -871,6 +871,35 @@ class ElevatorsModuleTest {
         } finally { f.doors.close(); f.directory.deleteRecursively() }
     }
 
+    @Test fun `creative and spectator riders get sparkles and arrive like anyone else`() {
+        for (mode in listOf(GameMode.CREATIVE, GameMode.SPECTATOR)) {
+            val f = Fixture()
+            try {
+                mockStatic(Bukkit::class.java).use { bukkit ->
+                    bukkit.`when`<org.bukkit.plugin.PluginManager> { Bukkit.getPluginManager() }.thenReturn(f.pluginManager)
+                    bukkit.`when`<BukkitScheduler> { Bukkit.getScheduler() }.thenReturn(f.scheduler)
+                    val module = ElevatorsModule(f.logger, f.plugin)
+                    module.createElevator("tower", "stone")
+                    val origin = f.floor(module, "1", .5)
+                    val destination = f.floor(module, "2", 20.5, 80.0)
+                    module.createTransitCab("stone1", "stone", Location(f.world, 100.5, -40.0, .5))
+                    val rider = f.player(origin.location.clone())
+                    `when`(rider.gameMode).thenReturn(mode)
+                    var closed: (() -> Unit)? = null
+                    doAnswer { call -> closed = call.getArgument(0); ElevatorTask {} }.`when`(origin).close(callbackMatcher())
+                    assertEquals(ElevatorDepartureResult.STARTED, module.travel.start(origin, destination))
+                    closed!!()
+                    assertEquals(100.5, rider.location.x, "$mode boards")
+                    f.particleTicks.single().run()
+                    assertTrue(mockingDetails(f.world).invocations.any { it.method.name == "spawnParticle" }, "$mode sees sparkles")
+                    f.callbacks.single().run()
+                    assertEquals(20.5, rider.location.x, "$mode arrives")
+                    verify(destination).open()
+                }
+            } finally { f.doors.close(); f.directory.deleteRecursively() }
+        }
+    }
+
     @Test fun `transit sparkles oppose elevator height direction skip empty cabs and stop on shutdown`() {
         for (destinationY in listOf(40.0, 60.0, 80.0)) {
             val f = Fixture()

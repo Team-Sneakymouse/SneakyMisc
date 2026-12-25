@@ -84,7 +84,8 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
 
     internal val travel = ElevatorTravelCoordinator(object : ElevatorTravelEnvironment<ElevatorFloor, ElevatorTransitCab> {
         override fun compatibleCabs(origin: ElevatorFloor) = transitCabs.values.filter { it.style == origin.elevator.style }
-        override fun isEmpty(cab: ElevatorTransitCab) = cab.cab.players().none { com.sneakyutils.util.PlayerUtil.canTarget(it) }
+        // Counts everyone, also creative, spectator and vanished players: they board like anyone else, so they must arrive too.
+        override fun isEmpty(cab: ElevatorTransitCab) = cab.cab.players().isEmpty()
         override fun prepare(origin: ElevatorFloor?, destination: ElevatorFloor, cab: ElevatorTransitCab) {
             val acquired = mutableListOf<Chunk>()
             leases[cab] = acquired
