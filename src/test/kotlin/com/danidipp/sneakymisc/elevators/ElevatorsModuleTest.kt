@@ -175,7 +175,7 @@ class ElevatorsModuleTest {
                 }.use {
                     val module = ElevatorsModule(f.logger, f.plugin)
                     listOf("1", "B", "G", "tower").forEach { module.createElevator(it, "stone") }
-                    val ids = listOf("1-2", "B-B1", "G-G", "tower-2", "tower-99", "tower-B9", "tower-G")
+                    val ids = listOf("1-2", "B-B", "G-G", "tower-2", "tower-99", "tower-B", "tower-G")
                     ids.forEachIndexed { index, id ->
                         module.createFloor(id, Location(f.world, index * 10.0 + .5, 60.0, .5))
                     }
@@ -199,7 +199,7 @@ class ElevatorsModuleTest {
         `when`(floor.elevator).thenReturn(context.arguments()[2] as Elevator)
     }
 
-    @Test fun `floor creation rejects floor 0 plain B and B0 and stores aliases canonically`() {
+    @Test fun `floor creation rejects floor 0 and further basements and stores aliases canonically`() {
         val f = Fixture()
         try {
             mockStatic(Bukkit::class.java).use { bukkit ->
@@ -207,16 +207,16 @@ class ElevatorsModuleTest {
                 f.floorConstruction().use {
                     val module = ElevatorsModule(f.logger, f.plugin)
                     module.createElevator("tower", "stone")
-                    for (id in listOf("tower-0", "tower-B", "tower-B0", "tower-0B", "tower-B10", "tower-01", "tower-100")) {
+                    for (id in listOf("tower-0", "tower-B0", "tower-1B", "tower-B2", "tower-B9", "tower-B10", "tower-01", "tower-100")) {
                         assertFailsWith<IllegalArgumentException>("Accepted $id") { module.createFloor(id, Location(f.world, .5, 60.0, .5)) }
                     }
                     assertEquals("tower-G", module.createFloor("tower-1", Location(f.world, .5, 60.0, .5)).id)
-                    assertEquals("tower-B3", module.createFloor("tower-3B", Location(f.world, 10.5, 60.0, .5)).id)
+                    assertEquals("tower-B", module.createFloor("tower-B1", Location(f.world, 10.5, 60.0, .5)).id)
                     assertFailsWith<IllegalArgumentException> { module.createFloor("tower-G", Location(f.world, 20.5, 60.0, .5)) }
                     assertEquals("tower-G", module.getFloor("tower-1")?.id)
-                    assertEquals("tower-B3", module.getFloor("tower-3B")?.id)
+                    assertEquals("tower-B", module.getFloor("tower-B1")?.id)
                     val saved = YamlConfiguration.loadConfiguration(f.directory.resolve("elevators.yml"))
-                    assertEquals(setOf("G", "B3"), saved.getConfigurationSection("elevators.tower.floors")!!.getKeys(false))
+                    assertEquals(setOf("G", "B"), saved.getConfigurationSection("elevators.tower.floors")!!.getKeys(false))
                 }
             }
         } finally { f.doors.close(); f.directory.deleteRecursively() }
@@ -235,7 +235,7 @@ class ElevatorsModuleTest {
                     }
                     val file = f.directory.resolve("elevators.yml")
                     val good = file.readText()
-                    for (label in listOf("01", "B0", "1B", "100")) {
+                    for (label in listOf("01", "B0", "B2", "100")) {
                         file.writeText(good.replace("G:", "'$label':"))
                         val module = ElevatorsModule(f.logger, f.plugin) // Must not throw.
                         assertTrue(module.getElevators().single().getFloors().isEmpty(), label)
@@ -264,17 +264,60 @@ class ElevatorsModuleTest {
                     val bank = module.getElevator("bank")!!
                     assertEquals(listOf("bank-G", "bank-1", "bank-B"), bank.getFloors().map { it.id })
                     assertTrue(bank.isRestricted("bank-1"))
-                    // Linked frames store the old IDs; the keypad gives G, 01 and B1.
+                    // Linked frames store the old IDs; the keypad gives G, 01 and B.
                     for (id in listOf("bank-G", "bank-1", "bank-B")) assertEquals(id, module.getFloor(id)?.id)
-                    for ((key, id) in listOf("G" to "bank-G", "1" to "bank-1", "B1" to "bank-B")) assertEquals(id, bank.findFloor(key)?.id)
+                    for ((key, id) in listOf("G" to "bank-G", "1" to "bank-1", "B" to "bank-B")) assertEquals(id, bank.findFloor(key)?.id)
                     assertNull(bank.findFloor("B2"))
                     // Changes are allowed and keep the old names in the file.
                     module.createFloor("bank-2", Location(f.world, 60.5, 60.0, .5))
                     val saved = YamlConfiguration.loadConfiguration(f.directory.resolve("elevators.yml"))
                     assertEquals(setOf("G", "1", "B", "2"), saved.getConfigurationSection("elevators.bank.floors")!!.getKeys(false))
                     assertEquals(listOf("1"), saved.getStringList("elevators.bank.restricted-floors"))
-                    // No second basement 1 next to the old plain B.
+                    // B1 is B, so there is no second basement.
                     assertFailsWith<IllegalArgumentException> { module.createFloor("bank-B1", Location(f.world, 80.5, 60.0, .5)) }
+                }
+            }
+        } finally { f.doors.close(); f.directory.deleteRecursively() }
+    }
+
+    @Test fun `a basement saved as B1 becomes B with its frames, restriction and permission`() {
+        val f = Fixture()
+        try {
+            mockStatic(Bukkit::class.java).use { bukkit ->
+                bukkit.`when`<World> { Bukkit.getWorld(NamespacedKey.minecraft("overworld")) }.thenReturn(f.world)
+                bukkit.`when`<BukkitScheduler> { Bukkit.getScheduler() }.thenReturn(f.scheduler)
+                f.floorConstruction().use {
+                    val file = f.directory.resolve("elevators.yml")
+                    file.writeText(oldBank("      B:" to "      B1:", "['1']" to "[B1]"))
+                    val module = ElevatorsModule(f.logger, f.plugin)
+                    val bank = module.getElevator("bank")!!
+                    assertEquals(listOf("bank-G", "bank-1", "bank-B"), bank.getFloors().map { it.id })
+                    assertEquals(20.5, bank.getFloor("bank-B")!!.location.x)
+                    assertTrue(bank.isRestricted("bank-B"))
+                    // Linked frames still store bank-B1.
+                    assertSame(bank.getFloor("bank-B"), module.getFloor("bank-B1"))
+
+                    val origin = bank.getFloor("bank-G")!!
+                    fun rider(vararg permissions: String) = f.player(origin.location.clone()).also { player ->
+                        permissions.forEach { `when`(player.hasPermission(it)).thenReturn(true) }
+                    }
+                    assertEquals("You do not have access to that floor.", module.select(rider(), origin, "B"))
+                    for (id in listOf("bank-B1", "bank-B")) {
+                        assertNull(module.select(rider("sneakymisc.elevator.floor.$id"), origin, "B"), id)
+                        module.travel.cancelDeparture(origin)
+                    }
+
+                    // The next change writes the new name.
+                    module.createElevator("other", "stone")
+                    val saved = YamlConfiguration.loadConfiguration(file)
+                    assertEquals(setOf("G", "1", "B"), saved.getConfigurationSection("elevators.bank.floors")!!.getKeys(false))
+                    assertEquals(listOf("B"), saved.getStringList("elevators.bank.restricted-floors"))
+
+                    // Both names in one elevator: the second is skipped, and the restriction still holds.
+                    file.writeText(oldBank("      '1':" to "      B1:", "['1']" to "[B]"))
+                    val twice = ElevatorsModule(f.logger, f.plugin).getElevator("bank")!!
+                    assertEquals(listOf("bank-G", "bank-B"), twice.getFloors().map { it.id })
+                    assertTrue(twice.isRestricted("bank-B"))
                 }
             }
         } finally { f.doors.close(); f.directory.deleteRecursively() }
@@ -401,7 +444,7 @@ class ElevatorsModuleTest {
                         "restricted-floors as text" to { it.editConfig("elevators.tower.restricted-floors", "G") },
                         "restricted-floors as a section" to { it.editConfig("elevators.tower.restricted-floors", mapOf("G" to true)) },
                         "restricted-floors entry not a label" to { it.editConfig("elevators.tower.restricted-floors", listOf(listOf("G"))) },
-                        "restricted floor missing" to { it.editConfig("elevators.tower.restricted-floors", listOf("B5")) },
+                        "restricted floor missing" to { it.editConfig("elevators.tower.restricted-floors", listOf("5")) },
                         "elevators as a list" to { it.editConfig("elevators", listOf("tower")) },
                         "elevator as text" to { it.editConfig("elevators.tower", "stone") },
                         "style as a list" to { it.editConfig("elevators.tower.style", listOf("stone")) },

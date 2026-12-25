@@ -135,14 +135,10 @@ class ElevatorGuiTest {
             verify(f.module).select(f.player, f.floor, "G")
         }
         scenario { f ->
-            f.click(41) // B is a prefix, then one digit completes the basement.
-            assertTrue(f.queued.isEmpty())
-            assertEquals("display_b", f.shown(4))
-            assertNull(f.shown(5))
-            f.click(13) // 2
-            assertEquals("display_2r", f.shown(5))
+            f.click(12) // A partial number must not prevent B selection either.
+            f.click(41)
             f.next()
-            verify(f.module).select(f.player, f.floor, "B2")
+            verify(f.module).select(f.player, f.floor, "B")
         }
     }
 
@@ -153,15 +149,6 @@ class ElevatorGuiTest {
         assertEquals("display_1r", f.shown(5))
         f.next()
         verify(f.module).select(f.player, f.floor, "1") // Elevator.findFloor makes it G.
-    }
-
-    @Test fun `B after a digit is ignored`() = scenario { f ->
-        f.click(12) // 1
-        f.click(41) // B
-        assertEquals("display_1l", f.shown(4))
-        f.click(13) // 2
-        f.next()
-        verify(f.module).select(f.player, f.floor, "12")
     }
 
     @Test fun `background stays in slot zero with no button models names or tooltips`() = scenario { f ->
@@ -180,9 +167,8 @@ class ElevatorGuiTest {
     }
 
     @Test fun `invalid selection resets but its delayed error cannot revive a closed GUI`() = scenario { f ->
-        `when`(f.module.select(f.player, f.floor, "B0")).thenReturn("That floor does not exist.")
+        `when`(f.module.select(f.player, f.floor, "B")).thenReturn("That floor does not exist.")
         f.click(41)
-        f.click(39)
         f.next()
         verify(f.player).sendMessage("That floor does not exist.")
         assertEquals("display_x", f.shown(4))
@@ -191,7 +177,7 @@ class ElevatorGuiTest {
         f.next()
         f.click(12)
         assertTrue(f.queued.isEmpty())
-        verify(f.module, times(1)).select(f.player, f.floor, "B0")
+        verify(f.module, times(1)).select(f.player, f.floor, "B")
     }
 
     companion object {

@@ -45,7 +45,7 @@ class ElevatorFloorTest {
         fun pending() = tasks.filter { !it.fired && !it.cancelled }
     }
 
-    private class Fixture(val transit: Boolean = false) {
+    private class Fixture(val transit: Boolean = false, id: String = "tower-1", private val savedDoorId: String = id) {
         val ticks = Ticks()
         val world = mock(World::class.java)
         val materials = mutableMapOf<Triple<Int, Int, Int>, Material>()
@@ -72,7 +72,7 @@ class ElevatorFloorTest {
                     block
                 }
             }
-            floor = ElevatorFloor("tower-1", ElevatorCab.at(Location(world, .5, 60.0, .5)), Elevator("tower", "stone"), ticks::schedule)
+            floor = ElevatorFloor(id, ElevatorCab.at(Location(world, .5, 60.0, .5)), Elevator("tower", "stone"), ticks::schedule)
             if (transit) ElevatorTransitCab("stone1", "stone", floor.cab).initialize() else floor.initialize()
         }
 
@@ -80,7 +80,7 @@ class ElevatorFloorTest {
             val door = mock(BlockDisplay::class.java)
             val pdc = mock(PersistentDataContainer::class.java)
             `when`(door.persistentDataContainer).thenReturn(pdc)
-            `when`(pdc.get(ElevatorFloor.ELEVATOR_KEY, PersistentDataType.STRING)).thenReturn(if (transit) "transit:stone1:$side" else "tower-1:$side")
+            `when`(pdc.get(ElevatorFloor.ELEVATOR_KEY, PersistentDataType.STRING)).thenReturn(if (transit) "transit:stone1:$side" else "$savedDoorId:$side")
             `when`(door.isValid).thenReturn(true)
             var transformation = Transformation(Vector3f(), AxisAngle4f(), Vector3f(1f), AxisAngle4f())
             `when`(door.transformation).thenAnswer { transformation }
@@ -108,6 +108,16 @@ class ElevatorFloorTest {
         f.assertClosedDoorway()
         assertTrue(f.ticks.pending().isEmpty())
         verify(f.world, never()).playSound(any(Location::class.java), anyString(), any(SoundCategory::class.java), anyFloat(), anyFloat())
+    }
+
+    @Test fun `a basement takes over the doors saved while it was called B1`() {
+        val f = Fixture(id = "tower-B", savedDoorId = "tower-B1")
+        f.assertClosedDoorway()
+        verify(f.world, never()).spawn(any(Location::class.java), eq(BlockDisplay::class.java), any<java.util.function.Consumer<BlockDisplay>>())
+        for ((door, side) in listOf(f.left to "left", f.right to "right")) {
+            verify(door, never()).remove()
+            verify(door.persistentDataContainer).set(ElevatorFloor.ELEVATOR_KEY, PersistentDataType.STRING, "tower-B:$side")
+        }
     }
 
     @Test fun `reopening during closing cancels departure and ignores stale barrier tasks`() {

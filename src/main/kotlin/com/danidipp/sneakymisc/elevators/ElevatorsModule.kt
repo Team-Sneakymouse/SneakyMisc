@@ -234,10 +234,12 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
                 val section = requiredSection(config, "elevators.$name")
                 val elevator = Elevator(name, requireStyle(requiredString(section, "style")))
                 val skippedFloors = mutableSetOf<String>()
-                for (label in optionalSection(section, "floors")?.getKeys(false).orEmpty()) {
+                for (saved in optionalSection(section, "floors")?.getKeys(false).orEmpty()) {
+                    val label = ElevatorFloorLabels.renamed(saved)
                     val cab = entry("Floor $name-$label") {
                         require(ElevatorFloorLabels.isStored(label)) { "Invalid floor $name-$label. ${ElevatorFloorLabels.RULE}" }
-                        ElevatorCab.at(requireNotNull(section.getLocation("floors.$label")) { "Floor $name-$label has no valid location" })
+                        require(elevator.getFloor("$name-$label") == null) { "Floor $name-$label is in the file twice, as B and B1" }
+                        ElevatorCab.at(requireNotNull(section.getLocation("floors.$saved")) { "Floor $name-$label has no valid location" })
                             .also { requireAvailable(it, occupied + cabs) }
                     }
                     if (cab == null) {
@@ -247,8 +249,8 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
                     cabs.add(cab)
                     elevator.addFloor(ElevatorFloor("$name-$label", cab, elevator))
                 }
-                for (label in optionalLabelList(section, "restricted-floors")) {
-                    if (label in skippedFloors) continue
+                for (label in optionalLabelList(section, "restricted-floors").map { ElevatorFloorLabels.renamed(it) }) {
+                    if (label in skippedFloors && elevator.getFloor("$name-$label") == null) continue
                     require(ElevatorFloorLabels.isStored(label)) { "Invalid restricted floor $name-$label. ${ElevatorFloorLabels.RULE}" }
                     // A restriction must never be dropped silently, so it has to name a floor in this file.
                     require(elevator.getFloor("$name-$label") != null) { "Restricted floor $name-$label does not exist" }
@@ -417,7 +419,7 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
 
     fun getElevators(): Collection<Elevator> = elevators.values
     fun getElevator(name: String): Elevator? = elevators[name]
-    /** Accepts label aliases, e.g. `tower-1` finds `tower-G` unless the tower has an old floor 1 of its own. */
+    /** Accepts label aliases: `tower-B1` finds `tower-B`, and `tower-1` finds `tower-G` unless the tower has an old floor 1. */
     fun getFloor(id: String): ElevatorFloor? =
         if ('-' in id) elevators[id.substringBeforeLast('-')]?.findFloor(id.substringAfterLast('-')) else null
     fun getTransitCabs(): Collection<ElevatorTransitCab> = transitCabs.values
@@ -515,7 +517,7 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
         if (stopped) return "Elevators are currently stopped."
         val destination = floor.elevator.findFloor(label) ?: return "That floor does not exist."
         // Only the selector needs access; everyone in the cab rides along when it departs.
-        if (floor.elevator.isRestricted(destination.id) && !player.hasPermission(floorPermission(destination))) {
+        if (floor.elevator.isRestricted(destination.id) && !hasAccess(player, destination)) {
             return "You do not have access to that floor."
         }
         return when (travel.start(floor, destination)) {
@@ -535,13 +537,18 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
     internal fun startRandomTransit(player: Player, cab: ElevatorTransitCab) {
         if (stopped || travel.uses(cab)) return
         val destinations = elevators.values.filter { it.style == cab.style }.flatMap { it.getFloors() }
-            .filter { !it.elevator.isRestricted(it.id) || player.hasPermission(floorPermission(it)) }
+            .filter { !it.elevator.isRestricted(it.id) || hasAccess(player, it) }
         val result = if (destinations.isEmpty() || !cab.cab.contains(player.location)) null
         else travel.startFromCab(cab, destinations.random())
         if (result != ElevatorDepartureResult.STARTED) player.playSound(player, "lom:fail_wrong", SoundCategory.MASTER, 1f, 1f)
     }
 
-    fun floorPermission(floor: ElevatorFloor): String = "sneakymisc.elevator.floor.${floor.id}"
+    fun floorPermission(floor: ElevatorFloor): String = floorPermission(floor.id)
+    private fun floorPermission(id: String) = "sneakymisc.elevator.floor.$id"
+
+    /** A permission given out while the basement was called B1 still counts. */
+    private fun hasAccess(player: Player, floor: ElevatorFloor): Boolean =
+        listOfNotNull(floor.id, ElevatorFloorLabels.formerId(floor.id)).any { player.hasPermission(floorPermission(it)) }
 
     fun setRestricted(floor: ElevatorFloor, restricted: Boolean) {
         requireWritable()

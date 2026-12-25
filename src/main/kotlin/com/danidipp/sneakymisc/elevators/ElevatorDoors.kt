@@ -108,10 +108,13 @@ internal class ElevatorDoors(
         val doorLocation = location.clone().add(location.direction.multiply(3.0))
         val entities = doorLocation.chunk.entities.filterIsInstance<BlockDisplay>()
         fun findOrSpawn(side: DoorBlockPosition): BlockDisplay {
-            val key = "$id:${side.name.lowercase()}"
-            val matching = entities.filter { it.persistentDataContainer.get(ELEVATOR_KEY, PersistentDataType.STRING) == key }
+            fun key(id: String) = "$id:${side.name.lowercase()}"
+            val key = key(id)
+            // Doors saved while the basement was called B1 carry that name. They are taken over, not left in the doorway.
+            val keys = listOfNotNull(key, ElevatorFloorLabels.formerId(id)?.let { key(it) })
+            val matching = entities.filter { it.persistentDataContainer.get(ELEVATOR_KEY, PersistentDataType.STRING) in keys }
             matching.drop(1).forEach { it.remove() }
-            val door = matching.firstOrNull() ?: doorLocation.world.spawn(doorLocation, BlockDisplay::class.java) {
+            val door = matching.firstOrNull()?.also { it.persistentDataContainer.set(ELEVATOR_KEY, PersistentDataType.STRING, key) } ?: doorLocation.world.spawn(doorLocation, BlockDisplay::class.java) {
                 it.block = Material.POLISHED_BASALT.createBlockData()
                 it.brightness = Display.Brightness(15, 15)
                 it.interpolationDuration = DOOR_DURATION
