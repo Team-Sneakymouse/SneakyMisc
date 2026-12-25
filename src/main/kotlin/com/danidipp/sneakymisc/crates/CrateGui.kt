@@ -232,6 +232,18 @@ object CrateGui {
         }
     }
 
+    /**
+     * Saves and closes every open crate. A plugin that is being disabled gets no InventoryCloseEvent, so on a server
+     * stop [listener] never saves what was put in or taken out of a crate that is still open.
+     */
+    fun closeAll(online: Collection<Player> = Bukkit.getOnlinePlayers()) {
+        val viewers = online.filter { it.openInventory.topInventory.holder is Crate }
+        viewers.map { it.openInventory.topInventory.holder as Crate }.distinct().forEach { crate ->
+            runCatching { crate.save() }.onFailure { SneakyMisc.getInstance().logger.severe("Could not save an open crate: $it") }
+        }
+        viewers.forEach { it.closeInventory() }
+    }
+
     fun isDecoration(item: ItemStack?): Boolean =
         item?.itemMeta?.persistentDataContainer?.has(decorationKey, PersistentDataType.BYTE) == true
 

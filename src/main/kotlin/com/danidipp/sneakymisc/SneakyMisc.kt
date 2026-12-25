@@ -44,6 +44,11 @@ class SneakyMisc : JavaPlugin() {
         if (dependenciesAvailable(PhonebookModule.deps))        registerModule(PhonebookModule(this))
 //        if (dependenciesAvailable(NoPhysicsModule.deps))        registerModule(NoPhysicsModule())
     }
+    override fun onDisable() {
+        for (module in modules) runCatching { module.stop() }.onFailure { logger.severe("Stopping ${module.javaClass.name} failed: $it") }
+        modules.clear()
+    }
+
     private fun dependenciesAvailable(dependencies: List<String>) = dependencies.all { Bukkit.getPluginManager().isPluginEnabled(it) }
     private fun registerModule(module: SneakyModule) {
         modules.add(module)
