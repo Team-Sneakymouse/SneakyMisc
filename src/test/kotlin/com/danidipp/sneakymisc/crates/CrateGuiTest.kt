@@ -65,6 +65,23 @@ class CrateGuiTest {
     }
 
     @Test
+    fun `an open crate is saved once and closed when the plugin stops`() {
+        val other = mock(Player::class.java)
+        val bystander = mock(Player::class.java)
+        val chest = mock(InventoryView::class.java)
+        `when`(chest.topInventory).thenReturn(mock(Inventory::class.java))
+        `when`(player.openInventory).thenReturn(view)
+        `when`(other.openInventory).thenReturn(view)
+        `when`(bystander.openInventory).thenReturn(chest)
+        CrateGui.closeAll(listOf(player, other, bystander))
+        val order = inOrder(crate, player)
+        order.verify(crate, times(1)).save()
+        order.verify(player).closeInventory()
+        verify(other).closeInventory()
+        verify(bystander, never()).closeInventory()
+    }
+
+    @Test
     fun `decorations cannot be picked up with an empty cursor`() {
         for (material in listOf(Material.JIGSAW, Material.RABBIT_FOOT)) {
             assertTrue(click(InventoryAction.PICKUP_ALL, magicItem(material = material), slot = 0).isCancelled)

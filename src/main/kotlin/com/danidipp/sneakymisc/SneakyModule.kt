@@ -17,5 +17,8 @@ abstract class SneakyModule {
     open val commands: List<SneakyMiscCommand> = listOf()
     open val listeners: List<Listener> = listOf()
 
+    /** Called when the plugin is disabled. Its listeners no longer hear anything by then. */
+    open fun stop() {}
+
     open fun registerBrigadierCommands(commands: Commands) {}
 }
