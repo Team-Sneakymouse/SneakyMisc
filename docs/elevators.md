@@ -31,6 +31,27 @@ Place transit cabs beyond the configured proximity voice range of **both ordinar
 - Compatible transit cabs are shared by every elevator with the same style. If all are reserved or physically occupied, selection shows an at-capacity message; calls still work. A missing style pool shows a setup error instead.
 - An empty transit cab remains reserved until its original arrival time. With nobody arriving, it does not interrupt the destination.
 
+## Build rules
+
+SneakyPlots checks every elevator control as `sneakymisc:elevator`, not as the button or item frame it is made of. Its rules need one grant for everyone to use elevators everywhere, which the `rules.yml` it ships with has:
+
+```yaml
+palettes:
+  elevators-use:
+    interact: [sneakymisc:elevator]
+    interact_entity: [sneakymisc:elevator]
+grants:
+  - allow: elevators-use
+    where: everywhere
+```
+
+- `interact` covers a button beside a linked call frame. `interact_entity` covers linked frames: call controls, keypads and transit keypads.
+- Without that grant, elevators only work where a grant covers `*`. Rules for buttons and item frames don't apply to them. Add the grant before installing a SneakyMisc that has this.
+- Other buttons and frames keep their own ids, as does a button beside a call frame whose elevator floor no longer exists.
+- Restricted floors are checked by this plugin, not by SneakyPlots.
+- Linked frames are marked when they are linked. Frames linked earlier are marked when their chunk loads, and once for already-loaded chunks at server start.
+- With a SneakyPlots that can't name blocks, a warning is logged at startup and call buttons are checked as ordinary buttons. Without SneakyPlots nothing changes.
+
 ## Management
 
 | Command | Purpose |
@@ -61,7 +82,7 @@ Place an item frame inside a registered transit cab, look at it within five bloc
 
 Clicking it does nothing during elevator travel. Clicking it from inside an idle transit cab, for example after being summoned or stranded there, starts elevator travel for everyone inside to a random elevator floor of the cab's style that the clicker may select. Restricted floors count only if the clicker has their permission. The trip has the usual music, timing, and arrival, and its trail particles move in a random direction. If no such floor exists, an error sound plays and nothing happens.
 
-When a chunk loads, and once for already-loaded chunks at server start, keypad frames (elevator floor keypads and transit keypads) that show anything other than the `lom:elevator_gui` `panel` model are switched to it. This replaces legacy keypad items such as a jigsaw with integer custom model data. Call-control frames are not touched.
+When a chunk loads, and once for already-loaded chunks at server start, keypad frames (elevator floor keypads and transit keypads) that show anything other than the `lom:elevator_gui` `panel` model are switched to it. This replaces legacy keypad items such as a jigsaw with integer custom model data. Call-control frames keep what they show.
 
 Deleting a transit-cab registration removes its generated doors and clears the doorway; the rest of the built cab remains.
 

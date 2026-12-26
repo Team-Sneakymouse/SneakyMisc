@@ -1,7 +1,9 @@
 package com.danidipp.sneakymisc.elevators
 
+import com.sneakyplots.api.SneakyPlotsApi
 import java.nio.file.Files
 import java.util.UUID
+import java.util.function.Function
 import java.util.logging.Logger
 import kotlin.test.*
 import org.bukkit.*
@@ -1161,6 +1163,75 @@ class ElevatorsModuleTest {
         } finally { f.doors.close(); f.directory.deleteRecursively() }
     }
 
+    @Test fun `loading marks every linked frame for SneakyPlots and unmarks frames that are no longer linked`() {
+        val f = Fixture()
+        try {
+            val module = ElevatorsModule(f.logger, f.plugin)
+            fun data(linkedBy: NamespacedKey?, mark: String?) = mock(PersistentDataContainer::class.java).also { pdc ->
+                if (linkedBy != null) `when`(pdc.has(linkedBy, PersistentDataType.STRING)).thenReturn(true)
+                `when`(pdc.get(ElevatorsModule.PLOTS_THING, PersistentDataType.STRING)).thenReturn(mark)
+                module.markControl(mock(ItemFrame::class.java).also { `when`(it.persistentDataContainer).thenReturn(pdc) })
+            }
+            val thing = "sneakymisc:elevator"
+            for (link in listOf(ElevatorsModule.CONTROL_FLOOR, ElevatorsModule.TRANSIT_KEYPAD)) {
+                verify(data(link, null)).set(ElevatorsModule.PLOTS_THING, PersistentDataType.STRING, thing)
+                verify(data(link, thing), never()).set(ElevatorsModule.PLOTS_THING, PersistentDataType.STRING, thing)
+            }
+            verify(data(null, thing)).remove(ElevatorsModule.PLOTS_THING)
+            for (mark in listOf(null, "sneakypaintings:canvas")) verify(data(null, mark), never()).remove(ElevatorsModule.PLOTS_THING)
+        } finally { f.doors.close(); f.directory.deleteRecursively() }
+    }
+
+    @Test fun `SneakyPlots learns which buttons call an elevator and an older one changes nothing`() {
+        val f = Fixture()
+        try {
+            val services = mock(org.bukkit.plugin.ServicesManager::class.java)
+            val plots = mock(SneakyPlotsApi::class.java)
+            `when`(f.plugin.server.servicesManager).thenReturn(services)
+            `when`(services.load(SneakyPlotsApi::class.java)).thenReturn(plots)
+            `when`(f.pluginManager.isPluginEnabled("SneakyPlots")).thenReturn(true)
+            var thingOf: Function<Block, NamespacedKey?>? = null
+            doAnswer { thingOf = it.getArgument(1); null }.`when`(plots).nameBlocks(any() ?: f.plugin, any() ?: Function { null })
+
+            val module = ElevatorsModule(f.logger, f.plugin)
+            module.createElevator("tower", "stone")
+            f.floor(module, "2", 0.5)
+            fun frame(mode: String, floor: String) = mock(ItemFrame::class.java).also { frame ->
+                val pdc = mock(PersistentDataContainer::class.java)
+                `when`(frame.persistentDataContainer).thenReturn(pdc)
+                `when`(pdc.get(ElevatorsModule.CONTROL_MODE, PersistentDataType.STRING)).thenReturn(mode)
+                `when`(pdc.get(ElevatorsModule.CONTROL_FLOOR, PersistentDataType.STRING)).thenReturn(floor)
+            }
+            fun thing(type: Material, vararg nearby: ItemFrame): NamespacedKey? {
+                val block = mock(Block::class.java)
+                val at = Location(f.world, 5.0, 61.0, 0.0)
+                `when`(block.type).thenReturn(type)
+                `when`(block.world).thenReturn(f.world)
+                `when`(block.location).thenReturn(at)
+                `when`(f.world.getNearbyEntities(at, 1.0, 1.0, 1.0)).thenReturn(nearby.toList())
+                return thingOf!!.apply(block)
+            }
+            // Paper's Tag constants are read from the server once, when the first of them is used.
+            mockStatic(Bukkit::class.java) { call ->
+                if (call.method.name != "getTag") return@mockStatic null
+                val name = call.getArgument<NamespacedKey>(1).key
+                mock(Tag::class.java) { asked ->
+                    if (asked.method.name == "isTagged") name == "buttons" && (asked.getArgument<Any>(0) as Material).name.endsWith("_BUTTON") else null
+                }
+            }.use {
+                val button = Material.POLISHED_BLACKSTONE_BUTTON
+                assertEquals(NamespacedKey("sneakymisc", "elevator"), thing(button, frame("call", "tower-2")))
+                assertNull(thing(button))
+                assertNull(thing(button, frame("select", "tower-2")))
+                assertNull(thing(button, frame("call", "tower-9")), "a deleted floor")
+                assertNull(thing(Material.LEVER, frame("call", "tower-2")))
+            }
+
+            doThrow(NoSuchMethodError("nameBlocks")).`when`(plots).nameBlocks(any() ?: f.plugin, any() ?: Function { null })
+            assertNotNull(ElevatorsModule(f.logger, f.plugin).getElevator("tower"))
+        } finally { f.doors.close(); f.directory.deleteRecursively() }
+    }
+
     @Test fun `outside frames including other floors and worlds become call controls for the named floor`() {
         val f = Fixture()
         try {
@@ -1184,6 +1255,7 @@ class ElevatorsModuleTest {
                 assertEquals("call control", module.link(frame, floor))
                 verify(pdc).set(ElevatorsModule.CONTROL_FLOOR, PersistentDataType.STRING, "tower-1")
                 verify(pdc).set(ElevatorsModule.CONTROL_MODE, PersistentDataType.STRING, "call")
+                verify(pdc).set(ElevatorsModule.PLOTS_THING, PersistentDataType.STRING, "sneakymisc:elevator")
                 verify(frame).setItem(null)
             }
         } finally { f.doors.close(); f.directory.deleteRecursively() }
