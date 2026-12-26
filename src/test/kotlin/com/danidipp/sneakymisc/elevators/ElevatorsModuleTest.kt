@@ -1,7 +1,9 @@
 package com.danidipp.sneakymisc.elevators
 
+import com.sneakyplots.api.SneakyPlotsApi
 import java.nio.file.Files
 import java.util.UUID
+import java.util.function.Function
 import java.util.logging.Logger
 import kotlin.test.*
 import org.bukkit.*
@@ -175,7 +177,7 @@ class ElevatorsModuleTest {
                 }.use {
                     val module = ElevatorsModule(f.logger, f.plugin)
                     listOf("1", "B", "G", "tower").forEach { module.createElevator(it, "stone") }
-                    val ids = listOf("1-2", "B-B1", "G-G", "tower-2", "tower-99", "tower-B9", "tower-G")
+                    val ids = listOf("1-2", "B-B", "G-G", "tower-2", "tower-99", "tower-B", "tower-G")
                     ids.forEachIndexed { index, id ->
                         module.createFloor(id, Location(f.world, index * 10.0 + .5, 60.0, .5))
                     }
@@ -199,7 +201,7 @@ class ElevatorsModuleTest {
         `when`(floor.elevator).thenReturn(context.arguments()[2] as Elevator)
     }
 
-    @Test fun `floor creation rejects floor 0 plain B and B0 and stores aliases canonically`() {
+    @Test fun `floor creation rejects floor 0 and further basements and stores aliases canonically`() {
         val f = Fixture()
         try {
             mockStatic(Bukkit::class.java).use { bukkit ->
@@ -207,16 +209,16 @@ class ElevatorsModuleTest {
                 f.floorConstruction().use {
                     val module = ElevatorsModule(f.logger, f.plugin)
                     module.createElevator("tower", "stone")
-                    for (id in listOf("tower-0", "tower-B", "tower-B0", "tower-0B", "tower-B10", "tower-01", "tower-100")) {
+                    for (id in listOf("tower-0", "tower-B0", "tower-1B", "tower-B2", "tower-B9", "tower-B10", "tower-01", "tower-100")) {
                         assertFailsWith<IllegalArgumentException>("Accepted $id") { module.createFloor(id, Location(f.world, .5, 60.0, .5)) }
                     }
                     assertEquals("tower-G", module.createFloor("tower-1", Location(f.world, .5, 60.0, .5)).id)
-                    assertEquals("tower-B3", module.createFloor("tower-3B", Location(f.world, 10.5, 60.0, .5)).id)
+                    assertEquals("tower-B", module.createFloor("tower-B1", Location(f.world, 10.5, 60.0, .5)).id)
                     assertFailsWith<IllegalArgumentException> { module.createFloor("tower-G", Location(f.world, 20.5, 60.0, .5)) }
                     assertEquals("tower-G", module.getFloor("tower-1")?.id)
-                    assertEquals("tower-B3", module.getFloor("tower-3B")?.id)
+                    assertEquals("tower-B", module.getFloor("tower-B1")?.id)
                     val saved = YamlConfiguration.loadConfiguration(f.directory.resolve("elevators.yml"))
-                    assertEquals(setOf("G", "B3"), saved.getConfigurationSection("elevators.tower.floors")!!.getKeys(false))
+                    assertEquals(setOf("G", "B"), saved.getConfigurationSection("elevators.tower.floors")!!.getKeys(false))
                 }
             }
         } finally { f.doors.close(); f.directory.deleteRecursively() }
@@ -235,7 +237,7 @@ class ElevatorsModuleTest {
                     }
                     val file = f.directory.resolve("elevators.yml")
                     val good = file.readText()
-                    for (label in listOf("01", "B0", "1B", "100")) {
+                    for (label in listOf("01", "B0", "B2", "100")) {
                         file.writeText(good.replace("G:", "'$label':"))
                         val module = ElevatorsModule(f.logger, f.plugin) // Must not throw.
                         assertTrue(module.getElevators().single().getFloors().isEmpty(), label)
@@ -264,17 +266,60 @@ class ElevatorsModuleTest {
                     val bank = module.getElevator("bank")!!
                     assertEquals(listOf("bank-G", "bank-1", "bank-B"), bank.getFloors().map { it.id })
                     assertTrue(bank.isRestricted("bank-1"))
-                    // Linked frames store the old IDs; the keypad gives G, 01 and B1.
+                    // Linked frames store the old IDs; the keypad gives G, 01 and B.
                     for (id in listOf("bank-G", "bank-1", "bank-B")) assertEquals(id, module.getFloor(id)?.id)
-                    for ((key, id) in listOf("G" to "bank-G", "1" to "bank-1", "B1" to "bank-B")) assertEquals(id, bank.findFloor(key)?.id)
+                    for ((key, id) in listOf("G" to "bank-G", "1" to "bank-1", "B" to "bank-B")) assertEquals(id, bank.findFloor(key)?.id)
                     assertNull(bank.findFloor("B2"))
                     // Changes are allowed and keep the old names in the file.
                     module.createFloor("bank-2", Location(f.world, 60.5, 60.0, .5))
                     val saved = YamlConfiguration.loadConfiguration(f.directory.resolve("elevators.yml"))
                     assertEquals(setOf("G", "1", "B", "2"), saved.getConfigurationSection("elevators.bank.floors")!!.getKeys(false))
                     assertEquals(listOf("1"), saved.getStringList("elevators.bank.restricted-floors"))
-                    // No second basement 1 next to the old plain B.
+                    // B1 is B, so there is no second basement.
                     assertFailsWith<IllegalArgumentException> { module.createFloor("bank-B1", Location(f.world, 80.5, 60.0, .5)) }
+                }
+            }
+        } finally { f.doors.close(); f.directory.deleteRecursively() }
+    }
+
+    @Test fun `a basement saved as B1 becomes B with its frames, restriction and permission`() {
+        val f = Fixture()
+        try {
+            mockStatic(Bukkit::class.java).use { bukkit ->
+                bukkit.`when`<World> { Bukkit.getWorld(NamespacedKey.minecraft("overworld")) }.thenReturn(f.world)
+                bukkit.`when`<BukkitScheduler> { Bukkit.getScheduler() }.thenReturn(f.scheduler)
+                f.floorConstruction().use {
+                    val file = f.directory.resolve("elevators.yml")
+                    file.writeText(oldBank("      B:" to "      B1:", "['1']" to "[B1]"))
+                    val module = ElevatorsModule(f.logger, f.plugin)
+                    val bank = module.getElevator("bank")!!
+                    assertEquals(listOf("bank-G", "bank-1", "bank-B"), bank.getFloors().map { it.id })
+                    assertEquals(20.5, bank.getFloor("bank-B")!!.location.x)
+                    assertTrue(bank.isRestricted("bank-B"))
+                    // Linked frames still store bank-B1.
+                    assertSame(bank.getFloor("bank-B"), module.getFloor("bank-B1"))
+
+                    val origin = bank.getFloor("bank-G")!!
+                    fun rider(vararg permissions: String) = f.player(origin.location.clone()).also { player ->
+                        permissions.forEach { `when`(player.hasPermission(it)).thenReturn(true) }
+                    }
+                    assertEquals("You do not have access to that floor.", module.select(rider(), origin, "B"))
+                    for (id in listOf("bank-B1", "bank-B")) {
+                        assertNull(module.select(rider("sneakymisc.elevator.floor.$id"), origin, "B"), id)
+                        module.travel.cancelDeparture(origin)
+                    }
+
+                    // The next change writes the new name.
+                    module.createElevator("other", "stone")
+                    val saved = YamlConfiguration.loadConfiguration(file)
+                    assertEquals(setOf("G", "1", "B"), saved.getConfigurationSection("elevators.bank.floors")!!.getKeys(false))
+                    assertEquals(listOf("B"), saved.getStringList("elevators.bank.restricted-floors"))
+
+                    // Both names in one elevator: the second is skipped, and the restriction still holds.
+                    file.writeText(oldBank("      '1':" to "      B1:", "['1']" to "[B]"))
+                    val twice = ElevatorsModule(f.logger, f.plugin).getElevator("bank")!!
+                    assertEquals(listOf("bank-G", "bank-B"), twice.getFloors().map { it.id })
+                    assertTrue(twice.isRestricted("bank-B"))
                 }
             }
         } finally { f.doors.close(); f.directory.deleteRecursively() }
@@ -401,7 +446,7 @@ class ElevatorsModuleTest {
                         "restricted-floors as text" to { it.editConfig("elevators.tower.restricted-floors", "G") },
                         "restricted-floors as a section" to { it.editConfig("elevators.tower.restricted-floors", mapOf("G" to true)) },
                         "restricted-floors entry not a label" to { it.editConfig("elevators.tower.restricted-floors", listOf(listOf("G"))) },
-                        "restricted floor missing" to { it.editConfig("elevators.tower.restricted-floors", listOf("B5")) },
+                        "restricted floor missing" to { it.editConfig("elevators.tower.restricted-floors", listOf("5")) },
                         "elevators as a list" to { it.editConfig("elevators", listOf("tower")) },
                         "elevator as text" to { it.editConfig("elevators.tower", "stone") },
                         "style as a list" to { it.editConfig("elevators.tower.style", listOf("stone")) },
@@ -871,6 +916,35 @@ class ElevatorsModuleTest {
         } finally { f.doors.close(); f.directory.deleteRecursively() }
     }
 
+    @Test fun `creative and spectator riders get sparkles and arrive like anyone else`() {
+        for (mode in listOf(GameMode.CREATIVE, GameMode.SPECTATOR)) {
+            val f = Fixture()
+            try {
+                mockStatic(Bukkit::class.java).use { bukkit ->
+                    bukkit.`when`<org.bukkit.plugin.PluginManager> { Bukkit.getPluginManager() }.thenReturn(f.pluginManager)
+                    bukkit.`when`<BukkitScheduler> { Bukkit.getScheduler() }.thenReturn(f.scheduler)
+                    val module = ElevatorsModule(f.logger, f.plugin)
+                    module.createElevator("tower", "stone")
+                    val origin = f.floor(module, "1", .5)
+                    val destination = f.floor(module, "2", 20.5, 80.0)
+                    module.createTransitCab("stone1", "stone", Location(f.world, 100.5, -40.0, .5))
+                    val rider = f.player(origin.location.clone())
+                    `when`(rider.gameMode).thenReturn(mode)
+                    var closed: (() -> Unit)? = null
+                    doAnswer { call -> closed = call.getArgument(0); ElevatorTask {} }.`when`(origin).close(callbackMatcher())
+                    assertEquals(ElevatorDepartureResult.STARTED, module.travel.start(origin, destination))
+                    closed!!()
+                    assertEquals(100.5, rider.location.x, "$mode boards")
+                    f.particleTicks.single().run()
+                    assertTrue(mockingDetails(f.world).invocations.any { it.method.name == "spawnParticle" }, "$mode sees sparkles")
+                    f.callbacks.single().run()
+                    assertEquals(20.5, rider.location.x, "$mode arrives")
+                    verify(destination).open()
+                }
+            } finally { f.doors.close(); f.directory.deleteRecursively() }
+        }
+    }
+
     @Test fun `transit sparkles oppose elevator height direction skip empty cabs and stop on shutdown`() {
         for (destinationY in listOf(40.0, 60.0, 80.0)) {
             val f = Fixture()
@@ -1089,6 +1163,75 @@ class ElevatorsModuleTest {
         } finally { f.doors.close(); f.directory.deleteRecursively() }
     }
 
+    @Test fun `loading marks every linked frame for SneakyPlots and unmarks frames that are no longer linked`() {
+        val f = Fixture()
+        try {
+            val module = ElevatorsModule(f.logger, f.plugin)
+            fun data(linkedBy: NamespacedKey?, mark: String?) = mock(PersistentDataContainer::class.java).also { pdc ->
+                if (linkedBy != null) `when`(pdc.has(linkedBy, PersistentDataType.STRING)).thenReturn(true)
+                `when`(pdc.get(ElevatorsModule.PLOTS_THING, PersistentDataType.STRING)).thenReturn(mark)
+                module.markControl(mock(ItemFrame::class.java).also { `when`(it.persistentDataContainer).thenReturn(pdc) })
+            }
+            val thing = "sneakymisc:elevator"
+            for (link in listOf(ElevatorsModule.CONTROL_FLOOR, ElevatorsModule.TRANSIT_KEYPAD)) {
+                verify(data(link, null)).set(ElevatorsModule.PLOTS_THING, PersistentDataType.STRING, thing)
+                verify(data(link, thing), never()).set(ElevatorsModule.PLOTS_THING, PersistentDataType.STRING, thing)
+            }
+            verify(data(null, thing)).remove(ElevatorsModule.PLOTS_THING)
+            for (mark in listOf(null, "sneakypaintings:canvas")) verify(data(null, mark), never()).remove(ElevatorsModule.PLOTS_THING)
+        } finally { f.doors.close(); f.directory.deleteRecursively() }
+    }
+
+    @Test fun `SneakyPlots learns which buttons call an elevator and an older one changes nothing`() {
+        val f = Fixture()
+        try {
+            val services = mock(org.bukkit.plugin.ServicesManager::class.java)
+            val plots = mock(SneakyPlotsApi::class.java)
+            `when`(f.plugin.server.servicesManager).thenReturn(services)
+            `when`(services.load(SneakyPlotsApi::class.java)).thenReturn(plots)
+            `when`(f.pluginManager.isPluginEnabled("SneakyPlots")).thenReturn(true)
+            var thingOf: Function<Block, NamespacedKey?>? = null
+            doAnswer { thingOf = it.getArgument(1); null }.`when`(plots).nameBlocks(any() ?: f.plugin, any() ?: Function { null })
+
+            val module = ElevatorsModule(f.logger, f.plugin)
+            module.createElevator("tower", "stone")
+            f.floor(module, "2", 0.5)
+            fun frame(mode: String, floor: String) = mock(ItemFrame::class.java).also { frame ->
+                val pdc = mock(PersistentDataContainer::class.java)
+                `when`(frame.persistentDataContainer).thenReturn(pdc)
+                `when`(pdc.get(ElevatorsModule.CONTROL_MODE, PersistentDataType.STRING)).thenReturn(mode)
+                `when`(pdc.get(ElevatorsModule.CONTROL_FLOOR, PersistentDataType.STRING)).thenReturn(floor)
+            }
+            fun thing(type: Material, vararg nearby: ItemFrame): NamespacedKey? {
+                val block = mock(Block::class.java)
+                val at = Location(f.world, 5.0, 61.0, 0.0)
+                `when`(block.type).thenReturn(type)
+                `when`(block.world).thenReturn(f.world)
+                `when`(block.location).thenReturn(at)
+                `when`(f.world.getNearbyEntities(at, 1.0, 1.0, 1.0)).thenReturn(nearby.toList())
+                return thingOf!!.apply(block)
+            }
+            // Paper's Tag constants are read from the server once, when the first of them is used.
+            mockStatic(Bukkit::class.java) { call ->
+                if (call.method.name != "getTag") return@mockStatic null
+                val name = call.getArgument<NamespacedKey>(1).key
+                mock(Tag::class.java) { asked ->
+                    if (asked.method.name == "isTagged") name == "buttons" && (asked.getArgument<Any>(0) as Material).name.endsWith("_BUTTON") else null
+                }
+            }.use {
+                val button = Material.POLISHED_BLACKSTONE_BUTTON
+                assertEquals(NamespacedKey("sneakymisc", "elevator"), thing(button, frame("call", "tower-2")))
+                assertNull(thing(button))
+                assertNull(thing(button, frame("select", "tower-2")))
+                assertNull(thing(button, frame("call", "tower-9")), "a deleted floor")
+                assertNull(thing(Material.LEVER, frame("call", "tower-2")))
+            }
+
+            doThrow(NoSuchMethodError("nameBlocks")).`when`(plots).nameBlocks(any() ?: f.plugin, any() ?: Function { null })
+            assertNotNull(ElevatorsModule(f.logger, f.plugin).getElevator("tower"))
+        } finally { f.doors.close(); f.directory.deleteRecursively() }
+    }
+
     @Test fun `outside frames including other floors and worlds become call controls for the named floor`() {
         val f = Fixture()
         try {
@@ -1112,6 +1255,7 @@ class ElevatorsModuleTest {
                 assertEquals("call control", module.link(frame, floor))
                 verify(pdc).set(ElevatorsModule.CONTROL_FLOOR, PersistentDataType.STRING, "tower-1")
                 verify(pdc).set(ElevatorsModule.CONTROL_MODE, PersistentDataType.STRING, "call")
+                verify(pdc).set(ElevatorsModule.PLOTS_THING, PersistentDataType.STRING, "sneakymisc:elevator")
                 verify(frame).setItem(null)
             }
         } finally { f.doors.close(); f.directory.deleteRecursively() }

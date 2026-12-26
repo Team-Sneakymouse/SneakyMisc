@@ -33,7 +33,7 @@ class ElevatorGUI(private val module: ElevatorsModule, val floor: ElevatorFloor)
     }
 
     private fun renderInput() {
-        contents.setItem(4, if (input.basement) model("display_b") else input.tens?.let { model("display_${it}l") })
+        contents.setItem(4, input.tens?.let { model("display_${it}l") })
         contents.setItem(5, input.ones?.let { model("display_${it}r") })
     }
 
@@ -50,7 +50,7 @@ class ElevatorGUI(private val module: ElevatorsModule, val floor: ElevatorFloor)
             30, 31, 32 -> input.digit(slot - 23)
             39 -> input.digit(0)
             40 -> "G"
-            41 -> { input.basement(); null }
+            41 -> "B"
             else -> return
         }
         player.playSound(player, "lom:ui.button.click", SoundCategory.MASTER, 1f, 1f)

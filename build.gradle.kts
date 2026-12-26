@@ -41,6 +41,9 @@ repositories {
 	maven("https://maven.sneakyrp.com/sneakymouse")
 }
 
+// Needs SneakyPlotsApi.nameBlocks, new in this version.
+val sneakyPlotsVersion = "2026.12.26-ddccfec5b352"
+
 dependencies {
 	implementation("org.jetbrains.kotlin:kotlin-stdlib:2.4.10")
 	implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.0")
@@ -60,6 +63,9 @@ dependencies {
 		isTransitive = false
 	}
 	compileOnly("io.github.team-sneakymouse:sneakybackingtracks:2026.11.23-b057ec4c763c") {
+		isTransitive = false
+	}
+	compileOnly("io.github.team-sneakymouse:sneakyplots:$sneakyPlotsVersion") {
 		isTransitive = false
 	}
 	compileOnly("com.sk89q.worldguard:worldguard-bukkit:7.0.18") {
@@ -87,6 +93,9 @@ dependencies {
 	testImplementation("me.clip:placeholderapi:2.11.6")
 	testImplementation("io.github.team-sneakymouse:sneakydb-api:2026.11.17-452c61d0f480")
 	testImplementation("com.velocitypowered:velocity-api:3.4.0-SNAPSHOT")
+	testImplementation("io.github.team-sneakymouse:sneakyplots:$sneakyPlotsVersion") {
+		isTransitive = false
+	}
 	testCompileOnly("io.github.team-sneakymouse:sneakyutils:2026.11.11-eca9fb017f37")
 	testRuntimeOnly("io.github.team-sneakymouse:sneakyutils:2026.11.11-eca9fb017f37") {
 		isTransitive = false

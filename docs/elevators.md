@@ -20,7 +20,7 @@ Place transit cabs beyond the configured proximity voice range of **both ordinar
 ## Using an elevator
 
 - Call controls open or reopen doors. Reopening while a departure closes cancels that departure.
-- Select tens first, then ones: `0`, `5` selects elevator floor 5, and `0`, `1` selects G (floor 1 is the ground floor). The second digit evaluates automatically. The bottom row is 0, G, B. G selects immediately. B starts a basement selection that one more digit completes: `B`, `2` selects B2. B only works as the first key. Reopen the keypad to reset partial input.
+- Select tens first, then ones: `0`, `5` selects elevator floor 5, and `0`, `1` selects G (floor 1 is the ground floor). The second digit evaluates automatically. The bottom row is 0, G, B. G and B select immediately. Reopen the keypad to reset partial input.
 - The first valid destination selection starts departure for everyone inside when doors finish closing.
 - During elevator travel, purple trail particles move between explicit endpoints along the transit cab walls opposite the direction between departure and destination heights. Trails accelerate quadratically throughout travel, without slowing before the abrupt arrival. The opening drift is four times slower, with full-height flight time dropping from 128 to 3 ticks. Emission runs every tick and increases from about 2 to 48 particles per tick, with randomized heights, wall offsets, and counts to avoid synchronized sheets. Same-height travel uses stationary sparkles. On arrival, 144 purple trails move a short distance through the destination cab at the final transit speed, then leave a brief stationary shimmer at their endpoints.
 - Every `minecraft:light` block inside the transit cab interior is set to level 15 when elevator travel reserves the cab, including travel started from the transit keypad. When the reservation ends for any reason, they are set to level 1. Light blocks are found again each time rather than remembered; if the server stops mid-travel, they stay at 15 until the cab's next elevator travel ends.
@@ -30,6 +30,27 @@ Place transit cabs beyond the configured proximity voice range of **both ordinar
 - Arrivals into an occupied/open elevator floor happen immediately. They cancel any departure still closing there and interrupt keypad users inside with half a heart of damage and an amethyst sparkle sound. Damage is allowed to be lethal.
 - Compatible transit cabs are shared by every elevator with the same style. If all are reserved or physically occupied, selection shows an at-capacity message; calls still work. A missing style pool shows a setup error instead.
 - An empty transit cab remains reserved until its original arrival time. With nobody arriving, it does not interrupt the destination.
+
+## Build rules
+
+SneakyPlots checks every elevator control as `sneakymisc:elevator`, not as the button or item frame it is made of. Its rules need one grant for everyone to use elevators everywhere, which the `rules.yml` it ships with has:
+
+```yaml
+palettes:
+  elevators-use:
+    interact: [sneakymisc:elevator]
+    interact_entity: [sneakymisc:elevator]
+grants:
+  - allow: elevators-use
+    where: everywhere
+```
+
+- `interact` covers a button beside a linked call frame. `interact_entity` covers linked frames: call controls, keypads and transit keypads.
+- Without that grant, elevators only work where a grant covers `*`. Rules for buttons and item frames don't apply to them. Add the grant before installing a SneakyMisc that has this.
+- Other buttons and frames keep their own ids, as does a button beside a call frame whose elevator floor no longer exists.
+- Restricted floors are checked by this plugin, not by SneakyPlots.
+- Linked frames are marked when they are linked. Frames linked earlier are marked when their chunk loads, and once for already-loaded chunks at server start.
+- With a SneakyPlots that can't name blocks, a warning is logged at startup and call buttons are checked as ordinary buttons. Without SneakyPlots nothing changes.
 
 ## Management
 
@@ -49,11 +70,11 @@ Place transit cabs beyond the configured proximity voice range of **both ordinar
 | `/elevatorcab style <name> <style>` | Change an inactive transit cab's style |
 | `/elevatorcab delete <name>` | Remove an inactive transit cab and its generated doors; leave the built interior |
 
-Elevator and transit-cab names accept letters, digits, and underscores. Styles accept lowercase letters, digits, underscores, and hyphens. Elevator floor labels are G (the ground floor, also floor 1), 2–99, or basements B1–B9, without leading zeros. Floor 0, plain B, and B0 do not exist. Commands also accept the aliases `1` for G and `1B`–`9B` for B1–B9 and always store the canonical label, so `/elevatorfloor create tower-1` creates `tower-G`.
+Elevator and transit-cab names accept letters, digits, and underscores. Styles accept lowercase letters, digits, underscores, and hyphens. Elevator floor labels are G (the ground floor, also floor 1), 2–99, or B (the only basement), without leading zeros. Floor 0 does not exist. Commands also accept the aliases `1` for G and `B1` for B and always store the canonical label, so `/elevatorfloor create tower-1` creates `tower-G`.
 
 Elevator and transit-cab commands need `sneakymisc.elevator`; elevator-floor commands need `sneakymisc.elevatorfloor`. Ordinary control use needs no management permission.
 
-Setup is stored in `plugins/SneakyMisc/elevators.yml`. The file accepts canonical labels (no aliases), plus `0`, `1` and `B` from before those rules: such a floor keeps its name, so linked frames and permissions still find it. On its keypad `0`, `1` selects the old floor 1 (not G) and `B`, `1` selects the old plain B. New floors can't be given these labels. Optional sections (`floors`, `restricted-floors`, `transit-cabs`) may be left out, but a value of the wrong type, such as `floors` written as a list or `restricted-floors: G` instead of a list, is an error and is never read as empty. Every `restricted-floors` entry must name a floor of that elevator. At startup an invalid entry is logged and left out, and everything else runs: a bad floor (for example `B0`) or transit cab goes alone, an elevator with a bad name, style or `restricted-floors` goes as a whole so a restricted floor never opens by mistake. Only a file that can't be read at all (invalid YAML, wrong `version`) disables all elevators; the rest of SneakyMisc still loads. A failed `/elevator reload`, including one where the file is missing, keeps the running elevators and their restrictions. Either way, changes are blocked until a reload succeeds so the file is not overwritten. Changes are also blocked while a reload is running. Fix the file and run `/elevator reload`. Legacy `elevator.yml` is ignored; recreate existing elevators. Active elevator travel and passenger information are not persisted. Interrupted or stranded occupants can use `/spawn`. Physically occupied transit cabs are skipped until empty.
+Setup is stored in `plugins/SneakyMisc/elevators.yml`. The file accepts canonical labels (no aliases), plus `0` and `1` from before those rules: such a floor keeps its name, so linked frames and permissions still find it. On its keypad `0`, `1` selects the old floor 1 (not G). New floors can't be given these labels. A basement saved as `B1`, its name from 2026-10-30 to 2026-12-26, loads as B and keeps its doors, linked frames and restriction; `sneakymisc.elevator.floor.<name>-B1` still gives access to it. The next in-game change writes it to the file as `B`. `B2`–`B9` are invalid. Optional sections (`floors`, `restricted-floors`, `transit-cabs`) may be left out, but a value of the wrong type, such as `floors` written as a list or `restricted-floors: G` instead of a list, is an error and is never read as empty. Every `restricted-floors` entry must name a floor of that elevator. At startup an invalid entry is logged and left out, and everything else runs: a bad floor (for example `B0`) or transit cab goes alone, an elevator with a bad name, style or `restricted-floors` goes as a whole so a restricted floor never opens by mistake. Only a file that can't be read at all (invalid YAML, wrong `version`) disables all elevators; the rest of SneakyMisc still loads. A failed `/elevator reload`, including one where the file is missing, keeps the running elevators and their restrictions. Either way, changes are blocked until a reload succeeds so the file is not overwritten. Changes are also blocked while a reload is running. Fix the file and run `/elevator reload`. Legacy `elevator.yml` is ignored; recreate existing elevators. Active elevator travel and passenger information are not persisted. Interrupted or stranded occupants can use `/spawn`. Physically occupied transit cabs are skipped until empty.
 
 ## Transit keypads
 
@@ -61,7 +82,7 @@ Place an item frame inside a registered transit cab, look at it within five bloc
 
 Clicking it does nothing during elevator travel. Clicking it from inside an idle transit cab, for example after being summoned or stranded there, starts elevator travel for everyone inside to a random elevator floor of the cab's style that the clicker may select. Restricted floors count only if the clicker has their permission. The trip has the usual music, timing, and arrival, and its trail particles move in a random direction. If no such floor exists, an error sound plays and nothing happens.
 
-When a chunk loads, and once for already-loaded chunks at server start, keypad frames (elevator floor keypads and transit keypads) that show anything other than the `lom:elevator_gui` `panel` model are switched to it. This replaces legacy keypad items such as a jigsaw with integer custom model data. Call-control frames are not touched.
+When a chunk loads, and once for already-loaded chunks at server start, keypad frames (elevator floor keypads and transit keypads) that show anything other than the `lom:elevator_gui` `panel` model are switched to it. This replaces legacy keypad items such as a jigsaw with integer custom model data. Call-control frames keep what they show.
 
 Deleting a transit-cab registration removes its generated doors and clears the doorway; the rest of the built cab remains.
 

@@ -5,6 +5,7 @@ import com.danidipp.sneakymisc.SneakyMiscCommand
 import com.danidipp.sneakymisc.SneakyModule
 import com.danidipp.sneakymisc.elevators.commands.*
 import org.bukkit.*
+import org.bukkit.block.Block
 import org.bukkit.block.data.Levelled
 import org.bukkit.configuration.ConfigurationSection
 import org.bukkit.configuration.InvalidConfigurationException
@@ -48,6 +49,10 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
         val CONTROL_FLOOR = NamespacedKey("sneakymisc", "elevator_control_floor")
         val TRANSIT_KEYPAD = NamespacedKey("sneakymisc", "elevator_transit_keypad")
         val CONTROL_MODE = NamespacedKey("sneakymisc", "elevator_control_mode")
+        /** What elevator controls are called in SneakyPlots' build rules. Linked frames carry it, so don't rename it. */
+        val THING = NamespacedKey("sneakymisc", "elevator")
+        /** `SneakyPlotsApi.THING_KEY`, spelled out so linked frames are marked whether or not SneakyPlots is installed. */
+        val PLOTS_THING = NamespacedKey("sneakyplots", "thing")
         const val SONG_DURATION = 310L
         private const val TRAVEL_LIGHT_LEVEL = 15
         private const val IDLE_LIGHT_LEVEL = 1
@@ -84,7 +89,8 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
 
     internal val travel = ElevatorTravelCoordinator(object : ElevatorTravelEnvironment<ElevatorFloor, ElevatorTransitCab> {
         override fun compatibleCabs(origin: ElevatorFloor) = transitCabs.values.filter { it.style == origin.elevator.style }
-        override fun isEmpty(cab: ElevatorTransitCab) = cab.cab.players().none { com.sneakyutils.util.PlayerUtil.canTarget(it) }
+        // Counts everyone, also creative, spectator and vanished players: they board like anyone else, so they must arrive too.
+        override fun isEmpty(cab: ElevatorTransitCab) = cab.cab.players().isEmpty()
         override fun prepare(origin: ElevatorFloor?, destination: ElevatorFloor, cab: ElevatorTransitCab) {
             val acquired = mutableListOf<Chunk>()
             leases[cab] = acquired
@@ -160,6 +166,13 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
         if (File(plugin.dataFolder, "elevator.yml").exists()) {
             logger.info("Legacy elevator.yml is ignored. Set up elevators using /elevator create and /elevatorfloor create.")
         }
+        if (plugin.server.pluginManager.isPluginEnabled("SneakyPlots")) {
+            try {
+                ElevatorPlotRules.register(plugin) { block -> THING.takeIf { calledFloor(block) != null } }
+            } catch (failure: LinkageError) {
+                logger.warning("This SneakyPlots can't tell elevator call buttons from other buttons (${failure.message}); its build rules check them as ordinary buttons")
+            }
+        }
     }
 
     /** Contents of elevators.yml, or null if it does not exist. Plain file I/O, so it is safe off the server thread. */
@@ -233,10 +246,12 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
                 val section = requiredSection(config, "elevators.$name")
                 val elevator = Elevator(name, requireStyle(requiredString(section, "style")))
                 val skippedFloors = mutableSetOf<String>()
-                for (label in optionalSection(section, "floors")?.getKeys(false).orEmpty()) {
+                for (saved in optionalSection(section, "floors")?.getKeys(false).orEmpty()) {
+                    val label = ElevatorFloorLabels.renamed(saved)
                     val cab = entry("Floor $name-$label") {
                         require(ElevatorFloorLabels.isStored(label)) { "Invalid floor $name-$label. ${ElevatorFloorLabels.RULE}" }
-                        ElevatorCab.at(requireNotNull(section.getLocation("floors.$label")) { "Floor $name-$label has no valid location" })
+                        require(elevator.getFloor("$name-$label") == null) { "Floor $name-$label is in the file twice, as B and B1" }
+                        ElevatorCab.at(requireNotNull(section.getLocation("floors.$saved")) { "Floor $name-$label has no valid location" })
                             .also { requireAvailable(it, occupied + cabs) }
                     }
                     if (cab == null) {
@@ -246,8 +261,8 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
                     cabs.add(cab)
                     elevator.addFloor(ElevatorFloor("$name-$label", cab, elevator))
                 }
-                for (label in optionalLabelList(section, "restricted-floors")) {
-                    if (label in skippedFloors) continue
+                for (label in optionalLabelList(section, "restricted-floors").map { ElevatorFloorLabels.renamed(it) }) {
+                    if (label in skippedFloors && elevator.getFloor("$name-$label") == null) continue
                     require(ElevatorFloorLabels.isStored(label)) { "Invalid restricted floor $name-$label. ${ElevatorFloorLabels.RULE}" }
                     // A restriction must never be dropped silently, so it has to name a floor in this file.
                     require(elevator.getFloor("$name-$label") != null) { "Restricted floor $name-$label does not exist" }
@@ -416,7 +431,7 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
 
     fun getElevators(): Collection<Elevator> = elevators.values
     fun getElevator(name: String): Elevator? = elevators[name]
-    /** Accepts label aliases, e.g. `tower-1` finds `tower-G` unless the tower has an old floor 1 of its own. */
+    /** Accepts label aliases: `tower-B1` finds `tower-B`, and `tower-1` finds `tower-G` unless the tower has an old floor 1. */
     fun getFloor(id: String): ElevatorFloor? =
         if ('-' in id) elevators[id.substringBeforeLast('-')]?.findFloor(id.substringAfterLast('-')) else null
     fun getTransitCabs(): Collection<ElevatorTransitCab> = transitCabs.values
@@ -514,7 +529,7 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
         if (stopped) return "Elevators are currently stopped."
         val destination = floor.elevator.findFloor(label) ?: return "That floor does not exist."
         // Only the selector needs access; everyone in the cab rides along when it departs.
-        if (floor.elevator.isRestricted(destination.id) && !player.hasPermission(floorPermission(destination))) {
+        if (floor.elevator.isRestricted(destination.id) && !hasAccess(player, destination)) {
             return "You do not have access to that floor."
         }
         return when (travel.start(floor, destination)) {
@@ -534,13 +549,18 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
     internal fun startRandomTransit(player: Player, cab: ElevatorTransitCab) {
         if (stopped || travel.uses(cab)) return
         val destinations = elevators.values.filter { it.style == cab.style }.flatMap { it.getFloors() }
-            .filter { !it.elevator.isRestricted(it.id) || player.hasPermission(floorPermission(it)) }
+            .filter { !it.elevator.isRestricted(it.id) || hasAccess(player, it) }
         val result = if (destinations.isEmpty() || !cab.cab.contains(player.location)) null
         else travel.startFromCab(cab, destinations.random())
         if (result != ElevatorDepartureResult.STARTED) player.playSound(player, "lom:fail_wrong", SoundCategory.MASTER, 1f, 1f)
     }
 
-    fun floorPermission(floor: ElevatorFloor): String = "sneakymisc.elevator.floor.${floor.id}"
+    fun floorPermission(floor: ElevatorFloor): String = floorPermission(floor.id)
+    private fun floorPermission(id: String) = "sneakymisc.elevator.floor.$id"
+
+    /** A permission given out while the basement was called B1 still counts. */
+    private fun hasAccess(player: Player, floor: ElevatorFloor): Boolean =
+        listOfNotNull(floor.id, ElevatorFloorLabels.formerId(floor.id)).any { player.hasPermission(floorPermission(it)) }
 
     fun setRestricted(floor: ElevatorFloor, restricted: Boolean) {
         requireWritable()
@@ -553,6 +573,7 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
         frame.persistentDataContainer.remove(TRANSIT_KEYPAD)
         frame.persistentDataContainer.set(CONTROL_FLOOR, PersistentDataType.STRING, floor.id)
         frame.persistentDataContainer.set(CONTROL_MODE, PersistentDataType.STRING, mode)
+        frame.persistentDataContainer.set(PLOTS_THING, PersistentDataType.STRING, THING.toString())
         frame.isVisible = false
         frame.setItem(if (mode == "select") ElevatorGUI.model("panel") else null)
         return if (mode == "select") "keypad" else "call control"
@@ -564,6 +585,7 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
         frame.persistentDataContainer.remove(CONTROL_FLOOR)
         frame.persistentDataContainer.remove(CONTROL_MODE)
         frame.persistentDataContainer.set(TRANSIT_KEYPAD, PersistentDataType.STRING, name)
+        frame.persistentDataContainer.set(PLOTS_THING, PersistentDataType.STRING, THING.toString())
         frame.isVisible = false
         frame.setItem(ElevatorGUI.model("panel"))
     }
@@ -654,13 +676,30 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
 
     @EventHandler
     fun onEntitiesLoad(event: EntitiesLoadEvent) {
-        event.entities.forEach { migrateKeypad(it) }
+        event.entities.forEach { updateFrame(it) }
     }
 
     /** Frames in chunks that loaded before the listeners were registered, such as spawn chunks, get no load event. */
     @EventHandler
     fun onServerLoad(event: ServerLoadEvent) {
-        Bukkit.getWorlds().forEach { world -> world.getEntitiesByClass(ItemFrame::class.java).forEach { migrateKeypad(it) } }
+        Bukkit.getWorlds().forEach { world -> world.getEntitiesByClass(ItemFrame::class.java).forEach { updateFrame(it) } }
+    }
+
+    private fun updateFrame(entity: Entity) {
+        markControl(entity)
+        migrateKeypad(entity)
+    }
+
+    /**
+     * Marks a linked frame (keypad, transit keypad or call control) as [THING] for SneakyPlots, for frames linked before
+     * linking did so. A frame that is no longer linked loses the mark and counts as an ordinary item frame again.
+     */
+    internal fun markControl(entity: Entity) {
+        val data = (entity as? ItemFrame ?: return).persistentDataContainer
+        val marked = data.get(PLOTS_THING, PersistentDataType.STRING) == THING.toString()
+        if (isLinkedFrame(entity)) {
+            if (!marked) data.set(PLOTS_THING, PersistentDataType.STRING, THING.toString())
+        } else if (marked) data.remove(PLOTS_THING)
     }
 
     /**
@@ -681,12 +720,19 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
     @EventHandler(ignoreCancelled = true)
     fun onButton(event: PlayerInteractEvent) {
         if (event.hand != EquipmentSlot.HAND || event.action != Action.RIGHT_CLICK_BLOCK) return
-        val block = event.clickedBlock ?: return
-        if (!Tag.BUTTONS.isTagged(block.type)) return
-        val frame = block.world.getNearbyEntities(block.location, 1.0, 1.0, 1.0).filterIsInstance<ItemFrame>()
-            .firstOrNull { it.persistentDataContainer.get(CONTROL_MODE, PersistentDataType.STRING) == "call" } ?: return
-        val floor = getFloor(frame.persistentDataContainer.get(CONTROL_FLOOR, PersistentDataType.STRING) ?: return) ?: return
+        val floor = calledFloor(event.clickedBlock ?: return) ?: return
         if (event.player.isSneaking) openSelector(event.player, floor) else call(floor)
+    }
+
+    /**
+     * The elevator floor that pressing [block] calls: it is a button beside a linked call frame. SneakyPlots asks this for
+     * every block a player uses or breaks, so the material is checked before any entity.
+     */
+    internal fun calledFloor(block: Block): ElevatorFloor? {
+        if (!Tag.BUTTONS.isTagged(block.type)) return null
+        val frame = block.world.getNearbyEntities(block.location, 1.0, 1.0, 1.0).filterIsInstance<ItemFrame>()
+            .firstOrNull { it.persistentDataContainer.get(CONTROL_MODE, PersistentDataType.STRING) == "call" } ?: return null
+        return frame.persistentDataContainer.get(CONTROL_FLOOR, PersistentDataType.STRING)?.let { getFloor(it) }
     }
 
     private fun openSelector(player: Player, floor: ElevatorFloor) {
