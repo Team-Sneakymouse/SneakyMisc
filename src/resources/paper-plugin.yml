@@ -57,3 +57,7 @@ dependencies:
       load: BEFORE
       required: false
       join-classpath: true
+    SneakyPlots:
+      load: BEFORE
+      required: false
+      join-classpath: true
