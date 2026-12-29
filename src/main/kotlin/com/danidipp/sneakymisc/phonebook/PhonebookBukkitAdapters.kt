@@ -52,6 +52,7 @@ class BukkitPhonebookDebugTargetResolver : PhonebookDebugTargetResolver {
 
 class SneakyCellPhonesCaller : PhonebookCaller {
     override fun startOrReuseCall(callerAccountId: UUID, targetAccountId: UUID, targetDisplayName: String) {
+        if (!Bukkit.getPluginManager().isPluginEnabled("SneakyCellPhones")) return
         CallManager.O_createCallIfNotExists(
             callerAccountId.toString(),
             targetDisplayName,

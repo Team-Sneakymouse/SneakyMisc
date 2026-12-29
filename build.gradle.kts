@@ -41,8 +41,8 @@ repositories {
 	maven("https://maven.sneakyrp.com/sneakymouse")
 }
 
-// Needs SneakyPlotsApi.nameBlocks, new in this version.
-val sneakyPlotsVersion = "2026.12.26-ddccfec5b352"
+// Needs SneakyPlotsApi.nameBlocks, new in 2026.12.26-ddccfec5b352.
+val sneakyPlotsVersion = "2026.12.26-272a8ebcc2c4"
 
 dependencies {
 	implementation("org.jetbrains.kotlin:kotlin-stdlib:2.4.10")
@@ -59,10 +59,10 @@ dependencies {
 	}
 	compileOnly("io.github.team-sneakymouse:sneakyitems:2026.11.08-edc6088f8201")
 	compileOnly("io.github.team-sneakymouse:sneakyvariables:2026.11.17-8fcaabc393e3")
-	compileOnly("io.github.team-sneakymouse:SneakyCellPhones:2026.10.10-0059a180a603") {
+	compileOnly("io.github.team-sneakymouse:SneakyCellPhones:2026.12.26-3757cb558994") {
 		isTransitive = false
 	}
-	compileOnly("io.github.team-sneakymouse:sneakybackingtracks:2026.11.23-b057ec4c763c") {
+	compileOnly("io.github.team-sneakymouse:sneakybackingtracks:2026.12.28-3d55ae0bb619") {
 		isTransitive = false
 	}
 	compileOnly("io.github.team-sneakymouse:sneakyplots:$sneakyPlotsVersion") {
@@ -80,10 +80,14 @@ dependencies {
 	compileOnly("com.sk89q.worldedit:worldedit-core:7.4.0") {
 		isTransitive = false
 	}
+	compileOnly("io.github.team-sneakymouse:sneakyracials:2026.12.26-a2861689f45d") {
+		isTransitive = false
+	}
+	// Plugins.whenEnabled needs 2026.12.28-46ece7ab163b or later.
 	// sneakyutils and sneakyutils-common must share one version: both carry com.sneakyutils.util.ServerUtil.
-	compileOnly("io.github.team-sneakymouse:sneakyutils:2026.11.11-eca9fb017f37")
+	compileOnly("io.github.team-sneakymouse:sneakyutils:2026.12.28-46ece7ab163b")
 	// Bundled so the Velocity entry point has ServerUtil; proxies have no SneakyUtils plugin.
-	implementation("io.github.team-sneakymouse:sneakyutils-common:2026.11.11-eca9fb017f37")
+	implementation("io.github.team-sneakymouse:sneakyutils-common:2026.12.28-46ece7ab163b")
 	// Never bundle: a copy of SneakyDBProvider in this JAR would shadow SneakyDB's own registry.
 	compileOnly("io.github.team-sneakymouse:sneakydb-api:2026.11.17-452c61d0f480")
 	compileOnly("com.velocitypowered:velocity-api:3.4.0-SNAPSHOT")
@@ -96,8 +100,8 @@ dependencies {
 	testImplementation("io.github.team-sneakymouse:sneakyplots:$sneakyPlotsVersion") {
 		isTransitive = false
 	}
-	testCompileOnly("io.github.team-sneakymouse:sneakyutils:2026.11.11-eca9fb017f37")
-	testRuntimeOnly("io.github.team-sneakymouse:sneakyutils:2026.11.11-eca9fb017f37") {
+	testCompileOnly("io.github.team-sneakymouse:sneakyutils:2026.12.28-46ece7ab163b")
+	testRuntimeOnly("io.github.team-sneakymouse:sneakyutils:2026.12.28-46ece7ab163b") {
 		isTransitive = false
 	}
 }

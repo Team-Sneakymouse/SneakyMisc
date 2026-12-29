@@ -6,7 +6,8 @@ import org.bukkit.plugin.java.JavaPlugin
 
 class PhonebookModule(private val plugin: JavaPlugin) : SneakyModule() {
     companion object {
-        val deps = listOf("SneakyCharacterManager", "SneakyCellPhones")
+        /** Checked in `onEnable`. The module also needs SneakyCellPhones, and is only created once that is enabled. */
+        val deps = listOf("SneakyCharacterManager")
     }
     private val storage = PhonebookStorage(
         configPath = plugin.dataPath.resolve("phonebooks.yml"),

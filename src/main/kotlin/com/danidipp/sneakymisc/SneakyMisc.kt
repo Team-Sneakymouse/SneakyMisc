@@ -15,6 +15,7 @@ import com.danidipp.sneakymisc.pluginversionhistory.PluginVersionHistoryModule
 import com.danidipp.sneakymisc.clientupdatereminder.ClientUpdateReminderModule
 import com.danidipp.sneakymisc.ptimereset.PTimeResetModule
 import com.danidipp.sneakymisc.deathsound.DeathSoundModule
+import com.sneakyutils.util.Plugins
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents
 import org.bukkit.Bukkit
 import org.bukkit.plugin.java.JavaPlugin
@@ -30,7 +31,11 @@ class SneakyMisc : JavaPlugin() {
         registerModule(CratesModule(this))
         if (dependenciesAvailable(ClientUpdateReminderModule.deps)) registerModule(ClientUpdateReminderModule())
         if (dependenciesAvailable(PTimeResetModule.deps))       registerModule(PTimeResetModule())
-        if (dependenciesAvailable(ElevatorsModule.deps))        registerModule(ElevatorsModule(logger))
+        if (dependenciesAvailable(ElevatorsModule.deps)) {
+            val elevators = ElevatorsModule(logger)
+            registerModule(elevators)
+            Plugins.whenEnabled(this, "SneakyPlots") { elevators.nameCallButtons() }
+        }
         if (dependenciesAvailable(CloseInventoryModule.deps))   registerModule(CloseInventoryModule())
         if (dependenciesAvailable(MagicSpellsModule.deps))       registerModule(MagicSpellsModule(this))
         if (dependenciesAvailable(ForceLoadRegionModule.deps))  registerModule(ForceLoadRegionModule())
@@ -41,7 +46,13 @@ class SneakyMisc : JavaPlugin() {
         registerModule(PluginVersionHistoryModule(this))
         if (dependenciesAvailable(LomArchiveModule.deps))
             if (Bukkit.getWorld("lom_archive") != null)  registerModule(LomArchiveModule(logger, "lom_archive"))
-        if (dependenciesAvailable(PhonebookModule.deps))        registerModule(PhonebookModule(this))
+        if (dependenciesAvailable(PhonebookModule.deps)) {
+            // The Phonebook only exists with SneakyCellPhones, which may enable after this plugin. Its command can only be
+            // registered from here; Paper asks for the commands once every plugin is enabled.
+            var phonebook: PhonebookModule? = null
+            registerCommands { phonebook }
+            Plugins.whenEnabled(this, "SneakyCellPhones") { phonebook = PhonebookModule(this).also { startModule(it) } }
+        }
 //        if (dependenciesAvailable(NoPhysicsModule.deps))        registerModule(NoPhysicsModule())
     }
     override fun onDisable() {
@@ -51,13 +62,22 @@ class SneakyMisc : JavaPlugin() {
 
     private fun dependenciesAvailable(dependencies: List<String>) = dependencies.all { Bukkit.getPluginManager().isPluginEnabled(it) }
     private fun registerModule(module: SneakyModule) {
-        modules.add(module)
-        logger.info("Registering module ${module.javaClass.name} with ${module.commands.size} commands and ${module.listeners.size} listeners")
+        startModule(module)
+        registerCommands { module }
+    }
 
+    /** Only from [onEnable]: Paper refuses command handlers after it. [find] is asked when Paper collects the commands. */
+    private fun registerCommands(find: () -> SneakyModule?) {
         lifecycleManager.registerEventHandler(LifecycleEvents.COMMANDS) { event ->
+            val module = find() ?: return@registerEventHandler
             module.registerBrigadierCommands(event.registrar())
             for (command in module.commands) event.registrar().register(command.node, command.description)
         }
+    }
+
+    private fun startModule(module: SneakyModule) {
+        modules.add(module)
+        logger.info("Registering module ${module.javaClass.name} with ${module.commands.size} commands and ${module.listeners.size} listeners")
 
         for (listener in module.listeners) {
             Bukkit.getServer().pluginManager.registerEvents(listener, this)

@@ -46,18 +46,27 @@ dependencies:
       load: BEFORE
       required: false
       join-classpath: true
+    # The Phonebook's calls. The module starts once SneakyCellPhones is enabled.
     SneakyCellPhones:
-      load: BEFORE
+      load: OMIT
       required: false
+      join-classpath: true
+    # Elevator music, asked for when a ride starts.
     SneakyBackingTracks:
-      load: BEFORE
+      load: OMIT
       required: false
       join-classpath: true
     SneakyDB:
       load: BEFORE
       required: false
       join-classpath: true
+    # Is told which buttons call an elevator, once it is enabled.
     SneakyPlots:
-      load: BEFORE
+      load: OMIT
+      required: false
+      join-classpath: true
+    # The race for the death sound.
+    SneakyRacials:
+      load: OMIT
       required: false
       join-classpath: true

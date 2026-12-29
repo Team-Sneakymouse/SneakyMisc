@@ -1189,13 +1189,13 @@ class ElevatorsModuleTest {
             val plots = mock(SneakyPlotsApi::class.java)
             `when`(f.plugin.server.servicesManager).thenReturn(services)
             `when`(services.load(SneakyPlotsApi::class.java)).thenReturn(plots)
-            `when`(f.pluginManager.isPluginEnabled("SneakyPlots")).thenReturn(true)
             var thingOf: Function<Block, NamespacedKey?>? = null
             doAnswer { thingOf = it.getArgument(1); null }.`when`(plots).nameBlocks(any() ?: f.plugin, any() ?: Function { null })
 
             val module = ElevatorsModule(f.logger, f.plugin)
             module.createElevator("tower", "stone")
             f.floor(module, "2", 0.5)
+            module.nameCallButtons()
             fun frame(mode: String, floor: String) = mock(ItemFrame::class.java).also { frame ->
                 val pdc = mock(PersistentDataContainer::class.java)
                 `when`(frame.persistentDataContainer).thenReturn(pdc)
@@ -1228,7 +1228,7 @@ class ElevatorsModuleTest {
             }
 
             doThrow(NoSuchMethodError("nameBlocks")).`when`(plots).nameBlocks(any() ?: f.plugin, any() ?: Function { null })
-            assertNotNull(ElevatorsModule(f.logger, f.plugin).getElevator("tower"))
+            ElevatorsModule(f.logger, f.plugin).nameCallButtons()
         } finally { f.doors.close(); f.directory.deleteRecursively() }
     }
 

@@ -110,6 +110,9 @@ class Crate : InventoryHolder {
             crates.remove(UUID(0L, sourceId.toLong()))
         }
 
+        // CMI's backpack stays reflective, like in CrateGui.registerExternalEvents: CMI has no public Maven artifact.
+        // Without getPlayer or getShulkerBox the backpack doesn't open as a crate. Without getSourceId it opens, but
+        // isn't kept in [crates].
         private fun backpackSourceId(backpack: Any): Int? {
             val sourceId = runCatching { backpack.javaClass.getMethod("getSourceId").invoke(backpack) }.getOrNull()
             return (sourceId as? Number)?.toInt()
@@ -207,6 +210,7 @@ class Crate : InventoryHolder {
     fun replaceBackpackItem(item: ItemStack) {
         check(inventoryInternal.viewers.isEmpty()) { "Cannot replace an open backpack." }
         val source = backpack ?: return
+        // By reflection too. Without the method this throws, and CMI keeps the old item.
         source.javaClass.getMethod("setShulkerBox", ItemStack::class.java).invoke(source, item)
         forget(source)
     }

@@ -29,6 +29,7 @@ internal object ElevatorBackingTracksMusic {
         if (!voice.isActive) return null
         // The file loads in the background, so a missing one is only reported here.
         voice.onEnd { reason -> if (reason in NOT_PLAYED) failed() }
-        return ElevatorTask { voice.stop() }
+        // At a server stop SneakyBackingTracks may be off first, and has then stopped the music itself.
+        return ElevatorTask { if (Bukkit.getPluginManager().isPluginEnabled("SneakyBackingTracks")) voice.stop() }
     }
 }

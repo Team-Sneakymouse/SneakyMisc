@@ -166,12 +166,14 @@ class ElevatorsModule(private val logger: Logger, internal val plugin: Plugin = 
         if (File(plugin.dataFolder, "elevator.yml").exists()) {
             logger.info("Legacy elevator.yml is ignored. Set up elevators using /elevator create and /elevatorfloor create.")
         }
-        if (plugin.server.pluginManager.isPluginEnabled("SneakyPlots")) {
-            try {
-                ElevatorPlotRules.register(plugin) { block -> THING.takeIf { calledFloor(block) != null } }
-            } catch (failure: LinkageError) {
-                logger.warning("This SneakyPlots can't tell elevator call buttons from other buttons (${failure.message}); its build rules check them as ordinary buttons")
-            }
+    }
+
+    /** Tells SneakyPlots which buttons call an elevator. Call it once SneakyPlots is enabled. */
+    internal fun nameCallButtons() {
+        try {
+            ElevatorPlotRules.register(plugin) { block -> THING.takeIf { calledFloor(block) != null } }
+        } catch (failure: LinkageError) {
+            logger.warning("This SneakyPlots can't tell elevator call buttons from other buttons (${failure.message}); its build rules check them as ordinary buttons")
         }
     }
 

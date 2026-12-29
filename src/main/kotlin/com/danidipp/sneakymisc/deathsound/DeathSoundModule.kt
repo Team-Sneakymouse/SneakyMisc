@@ -1,6 +1,7 @@
 package com.danidipp.sneakymisc.deathsound
 
 import com.danidipp.sneakymisc.SneakyModule
+import com.sneakymouse.sneakyracials.SneakyRacialsApi
 import me.clip.placeholderapi.PlaceholderAPI
 import net.kyori.adventure.key.Key
 import net.kyori.adventure.sound.Sound
@@ -10,7 +11,6 @@ import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
 import org.bukkit.event.entity.PlayerDeathEvent
-import java.lang.reflect.Method
 
 /**
  * Plays a death sound where a player dies, so everyone nearby hears it. The sound follows the
@@ -52,7 +52,7 @@ class DeathSoundModule : SneakyModule() {
 
     /** Race from SneakyRacials' API (which also knows MagicSpells races), else the character's race tag. */
     private fun race(player: Player): String {
-        val fromApi = runCatching { raceMethod()?.invoke(null, player) as String? }.getOrNull()
+        val fromApi = if (Bukkit.getPluginManager().isPluginEnabled("SneakyRacials")) SneakyRacialsApi.race(player) else null
         return fromApi ?: papi(player, "%sneakycharacters_character_tag_race%")
     }
 
@@ -60,19 +60,5 @@ class DeathSoundModule : SneakyModule() {
         if (!Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) return ""
         val out = PlaceholderAPI.setPlaceholders(player, placeholder)
         return if (out == placeholder) "" else out.trim()
-    }
-
-    private var raceMethodResolved = false
-    private var raceMethodCache: Method? = null
-
-    private fun raceMethod(): Method? {
-        if (raceMethodResolved) return raceMethodCache
-        val plugin = Bukkit.getPluginManager().getPlugin("SneakyRacials")?.takeIf { it.isEnabled } ?: return null
-        raceMethodResolved = true
-        raceMethodCache = runCatching {
-            plugin.javaClass.classLoader.loadClass("com.sneakymouse.sneakyracials.SneakyRacialsApi")
-                .getMethod("race", Player::class.java)
-        }.getOrNull()
-        return raceMethodCache
     }
 }
